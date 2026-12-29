@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Windows / macOS
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# Generated ROM files
+*.sfc
+*.smc
+*.swc
+
+# Generated build output
+/build/
+/dist/
+
+# Temporary files
+*.tmp
+*.log

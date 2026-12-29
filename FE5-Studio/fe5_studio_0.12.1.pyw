@@ -1,0 +1,2898 @@
+"""FE5 Studio: a desktop editor for Lil' Manster build files. Needs Python, Pillow and FE5Tools."""
+import csv, json, os, re, shutil, subprocess, sys, textwrap
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog, colorchooser
+from PIL import Image, ImageTk
+
+VERSION = "0.12.1"
+CONFIG = Path.home() / ".fe5studio.json"
+try:
+    cfg = json.loads(CONFIG.read_text())
+except (OSError, ValueError):
+    cfg = {}
+root = tk.Tk()
+
+class Combo(ttk.Combobox):
+    """A dropdown you can type into; matches appear underneath."""
+    def __init__(self, master, **kw):
+        self.strict = kw.get("state") == "readonly"
+        kw.pop("state", None)
+        super().__init__(master, **kw)
+        self.before, self.pop = "", None
+        self.bind("<FocusIn>", lambda e: setattr(self, "before", self.get()), add="+")
+        self.bind("<KeyRelease>", self.typed, add="+")
+        self.bind("<Return>", lambda e: self.take(), add="+")
+        self.bind("<FocusOut>", lambda e: self.after(200, self.leave), add="+")
+        self.bind("<<ComboboxSelected>>", lambda e: self.close(), add="+")
+        self.bind("<Destroy>", lambda e: self.close(), add="+")
+
+    def options(self):
+        return [str(v) for v in self.tk.splitlist(self.cget("values"))]
+
+    def typed(self, event):
+        if event.keysym in ("Return", "Tab", "Escape"):
+            if event.keysym == "Escape":
+                self.close()
+            return
+        if event.keysym in ("Up", "Down") and self.pop:
+            size = self.list.size()
+            at = (self.list.curselection() or (0,))[0] + (1 if event.keysym == "Down" else -1)
+            self.list.selection_clear(0, "end")
+            self.list.selection_set(max(0, min(at, size - 1)))
+            self.list.see(max(0, min(at, size - 1)))
+            return
+        found = [v for v in self.options() if v.lower().startswith(self.get().lower())]
+        self.close()
+        if not found:
+            return
+        win = self.winfo_toplevel()
+        self.pop = ttk.Frame(win)
+        self.list = tk.Listbox(self.pop, height=min(8, len(found)), exportselection=False, takefocus=0)
+        bar_ = ttk.Scrollbar(self.pop, command=self.list.yview)
+        self.list.config(yscrollcommand=bar_.set)
+        self.list.pack(side="left", fill="both", expand=True)
+        bar_.pack(side="left", fill="y")
+        self.list.insert("end", *found)
+        self.list.selection_set(0)
+        self.list.bind("<ButtonRelease-1>", lambda e: self.take())
+        x, y = self.winfo_rootx() - win.winfo_rootx(), self.winfo_rooty() - win.winfo_rooty()
+        high = self.pop.winfo_reqheight()
+        below = y + self.winfo_height()
+        self.pop.place(x=x, y=below if below + high <= win.winfo_height() else max(0, y - high),
+                       width=max(self.winfo_width(), 200))
+        self.pop.lift()
+
+    def take(self):
+        if self.pop and self.list.curselection():
+            self.set(self.list.get(self.list.curselection()[0]))
+            self.close()
+            self.event_generate("<<ComboboxSelected>>")
+
+    def close(self):
+        if self.pop:
+            self.pop.destroy()
+            self.pop = None
+
+    def leave(self):
+        if not self.winfo_exists() or (self.pop and str(self.tk.call("focus")).startswith(str(self.pop))):
+            return
+        self.close()
+        if self.strict and self.get() not in self.options():
+            same = [v for v in self.options() if v.lower() == self.get().lower()]
+            self.set(same[0] if same else self.before)
+
+ttk.Combobox = Combo
+root.title(f"FE5 Studio {VERSION}")
+root.geometry("1250x880")
+
+def folder(key, title, must):
+    p = Path(cfg.get(key, ""))
+    while not (p / must).exists():
+        chosen = filedialog.askdirectory(title=title)
+        if not chosen:
+            sys.exit()
+        p = Path(chosen)
+    cfg[key] = str(p)
+    CONFIG.write_text(json.dumps(cfg))
+    return p
+
+project = folder("project", "Choose your Lil' Manster build folder", "buildfile.asm")
+tools = folder("tools", "Choose your FE5Tools folder", "rip_portraits.py")
+sys.path.insert(0, str(tools))
+import rip_portraits as rp
+
+def rows(path):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return list(csv.reader(f))
+
+char_file = project / "tables/UNITS/CharacterData.csv"
+table = rows(char_file)
+head = table[0]
+chars = {r[0]: r for r in table[1:] if r and r[0]}
+portraits = {r[0]: r[1:3] for r in rows(project / "tables/UNITS/PortraitTable.csv")[1:] if len(r) > 2}
+cache = {}
+
+def face(pid, scale=1):
+    if (pid, scale) not in cache:
+        try:
+            label, pal = portraits[pid]
+            sprites = project / "graphics/portraits/sprites"
+            data = (sprites / (label.replace("g4bppc", "") + ".4bpp.comp")).read_bytes()
+            raw, _ = rp.decompress(data, 0, bytearray())
+            colors = (sprites / f"PortraitPalette{pal.strip('$').upper()}.bin").read_bytes()
+            sheet = rp.rip_image(raw, (128, 32), rp.Palette.from_bytes(colors, 16, 0), indexed_output=False)
+            img = Image.new("RGB", (48, 64))
+            img.paste(sheet.crop((0, 0, 48, 32)), (0, 0))
+            img.paste(sheet.crop((48, 0, 96, 32)), (0, 32))
+        except Exception:
+            img = Image.new("RGB", (48, 64), "gray")
+        cache[pid, scale] = ImageTk.PhotoImage(img.resize((48 * scale, 64 * scale), Image.NEAREST))
+    return cache[pid, scale]
+
+def pid_of(name):
+    return chars[name][head.index("PortraitID")] if name in chars else ""
+
+def window(title):
+    win = tk.Toplevel(root)
+    win.title(title)
+    win.config(bg=ttk.Style().lookup("TFrame", "background"))
+    return win
+
+lists = []
+
+def scrolled(widget):
+    """Pack a widget with a scrollbar you can drag."""
+    bar_ = ttk.Scrollbar(widget.master, command=widget.yview)
+    widget.config(yscrollcommand=bar_.set)
+    widget.pack(side="left", fill="both", expand=True)
+    bar_.pack(side="left", fill="y")
+
+def pick(items, image_for, done):
+    """A scrollable grid of pictures with names."""
+    win = window("Choose")
+    box = tk.Text(win, width=92, height=30, cursor="arrow", bg=ttk.Style().lookup("TFrame", "background"))
+    bar = ttk.Scrollbar(win, command=box.yview)
+    box.config(yscrollcommand=bar.set)
+    bar.pack(side="right", fill="y")
+    box.pack(fill="both", expand=True)
+    known = nicks()
+    for item in items:
+        button = ttk.Button(box, text=known.get(item, item.replace("Portrait", ""))[:16], image=image_for(item),
+                            compound="top", width=14, command=lambda i=item: (win.destroy(), done(i)))
+        box.window_create("end", window=button)
+    box.config(state="disabled")
+
+bar = ttk.Frame(root, padding=4)
+bar.pack(side="bottom", fill="x")
+tabs = ttk.Notebook(root)
+tabs.pack(fill="both", expand=True)
+
+# ---- Characters ----
+cpage = ttk.Frame(tabs)
+tabs.add(cpage, text="Characters")
+cbar = ttk.Frame(cpage, padding=4)
+cbar.pack(side="bottom", fill="x")
+holder = ttk.Frame(cpage)
+holder.pack(side="left", fill="y")
+tree = ttk.Treeview(holder, show="tree", selectmode="browse")
+scrolled(tree)
+for name in chars:
+    tree.insert("", "end", iid=name, text=name, image=face(pid_of(name)))
+right = ttk.Frame(cpage, padding=10)
+right.pack(side="left", fill="both", expand=True)
+big = ttk.Label(right)
+big.grid(row=0, column=0, columnspan=2)
+fields = {h: tk.StringVar() for h in head[1:]}
+current = [None]
+
+def keep():
+    if current[0]:
+        chars[current[0]][1:] = [fields[h].get() for h in head[1:]]
+
+def show(_=None):
+    if not tree.selection() or tree.selection()[0].startswith("group:"):
+        return
+    keep()
+    current[0] = tree.selection()[0]
+    for h, value in zip(head[1:], chars[current[0]][1:]):
+        fields[h].set(value)
+    big.config(image=face(pid_of(current[0]), 3))
+
+def set_portrait(pid):
+    fields["PortraitID"].set(pid)
+    keep()
+    tree.item(current[0], image=face(pid))
+    show()
+
+ttk.Button(right, text="Change portrait...",
+           command=lambda: current[0] and pick(portraits, face, set_portrait)).grid(row=0, column=2, columnspan=2)
+for i, h in enumerate(head[1:]):
+    col = i // 18
+    ttk.Label(right, text=h).grid(row=i % 18 + 1, column=col * 2, sticky="e", padx=4)
+    values = sorted({r[i + 1] for r in chars.values() if len(r) > i + 1})
+    ttk.Combobox(right, textvariable=fields[h], values=values, width=14).grid(row=i % 18 + 1, column=col * 2 + 1)
+tree.bind("<<TreeviewSelect>>", show)
+
+def backup(path):
+    original = path.with_name(path.name + ".original")
+    if not original.exists():
+        shutil.copy(path, original)
+
+def save_chars():
+    keep()
+    backup(char_file)
+    with open(char_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table)
+    messagebox.showinfo("Saved", "Character table saved.")
+
+# ---- Battle looks ----
+battle = project / "tables/BATTLE"
+looks_file = battle / "BattleAnimationCharacterPalettes.csv"
+pal_table = battle / "BattleAnimationPaletteTable.csv"
+pal_data = battle / "BattleAnimationPaletteData.csv"
+installers = project / "graphics/battle_animations"
+
+def asset(label, installer):
+    m = re.search(re.escape(label) + r'\s+\.binary\s+"([^"]+)"', (installers / installer).read_text(encoding="utf-8"))
+    return installers / m[1] if m else None
+
+def lookup(path, key):
+    return next((r[1] for r in rows(path) if r and r[0] == key), None)
+
+def definitions(cls, name):
+    found = [r for r in rows(battle / "BattleAnimationDefinitions.csv") if len(r) > 8 and r[1] == cls]
+    mine = [r for r in found if r[3] == name]
+    return mine or [r for r in found if r[3] == "$00"] or found
+
+def palette_of(name, cls):
+    for r in rows(looks_file):
+        if len(r) > 3 and r[1] == name and r[2] == cls:
+            return r[3]
+    found = definitions(cls, name)
+    return found[0][8] if found else None
+
+def colors_of(pal):
+    label = lookup(pal_data, lookup(pal_table, pal))
+    data = asset(label, "_BattlePaletteInstaller.asm").read_bytes()
+    words = [int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)]
+    return [(128, 128, 128)] + [snap(((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3)) for w in words]
+
+def frame_image(rom, script, sub, sheet, colors, fixed=b""):
+    """Draw the first body frame. script and sub are file offsets."""
+    w = lambda a: rom[a] | rom[a + 1] << 8
+    for i in range(200):
+        at = script + w(script + i * 2)
+        index, count = rom[at], w(at + 1)
+        if index > 40 or not 1 <= count <= 60:
+            continue
+        parts = [(w(e), rom[e + 2], w(e + 3)) for e in range(at + 3, at + 3 + count * 5, 5)]
+        body = [p for p in parts if (p[2] >> 9) & 7 < 2 and p[2] & 0x1FF < 0x100]
+        if len(body) < 3:
+            continue
+        rec = sub + w(sub + index * 2)
+        vram = {}
+        for n in range(min(rom[rec], 4)):
+            src, size = w(rec + 1 + n * 4), w(rec + 3 + n * 4) & 0x7FFF
+            for k in range(size // 32):
+                vram[n * 16 + k] = sheet[src + k * 32: src + k * 32 + 32]
+        for k in range(len(fixed) // 32):  # a mounted rider sits at tile $80
+            vram[0x80 + k] = fixed[k * 32: k * 32 + 32]
+        img = Image.new("RGBA", (128, 112))
+        for x, y, attr in reversed(body):
+            side = 2 if x & 0x8000 else 1
+            x = (x & 0x1FF) - (512 if x & 0x100 else 0)
+            y -= 256 if y > 127 else 0
+            tile = Image.new("RGBA", (side * 8, side * 8))
+            for ty in range(side):
+                for tx in range(side):
+                    data = vram.get((attr & 0x1FF) + ty * 16 + tx, b"")
+                    if len(data) < 32:
+                        continue
+                    for py in range(8):
+                        for px in range(8):
+                            v = sum((data[p // 2 * 16 + py * 2 + p % 2] >> (7 - px) & 1) << p for p in range(4))
+                            if v:
+                                tile.putpixel((tx * 8 + px, ty * 8 + py), colors[v + 16 * ((attr >> 9) & 1) if len(colors) > 16 else v] + (255,))
+            if attr & 0x4000:
+                tile = tile.transpose(Image.FLIP_LEFT_RIGHT)
+            if attr & 0x8000:
+                tile = tile.transpose(Image.FLIP_TOP_BOTTOM)
+            img.alpha_composite(tile, (64 + x, 80 + y)) if 0 <= 64 + x <= 112 and 0 <= 80 + y <= 96 else None
+        return img.crop(img.getbbox())
+    raise ValueError("No standing frame found")
+
+def off(address):
+    return (address & 0x7F0000) >> 1 | address & 0x7FFF
+
+rom_cache = []
+
+def rom_data():
+    """The base ROM and how far its data is shifted (it varies once expanded)."""
+    if not rom_cache:
+        rom = (project / "base_rom/FE5.sfc").read_bytes()
+        text = (project / "asm/constants/BattleAnimations.inc").read_text(encoding="utf-8")
+        where = {m[0]: int(m[1], 16) for m in re.findall(r"(aBA\w+)\s*=\s*\$(\w+)", text)}
+        found = rom.find(bytes.fromhex("040026004e00540060007a00"))  # the first soldier script
+        if found < 0:
+            raise ValueError("base_rom/FE5.sfc is not the expected ROM.")
+        rom_cache.extend((rom, found - off(where["aBAScript_Soldier_Lance"]), where))
+    return rom_cache
+
+def graphic(table_name, data_name, key, column=0):
+    label = next(r for r in rows(battle / data_name) if r and r[0] == lookup(battle / table_name, key))[1 + column]
+    path = asset(label, "_UnitsInstaller.asm")
+    return path.with_suffix("").read_bytes() if path.suffix == ".fe4" else path.read_bytes()
+
+def sprite_image(cls, row, colors):
+    rom, shift, where = rom_data()
+    script, sub = next(r for r in rows(battle / "BattleAnimationScriptData.csv")
+                       if r and r[0] == lookup(battle / "BattleAnimationScriptTable.csv", row[5]))[1:3]
+    sheet = graphic("BattleAnimationDynamicSpriteTable.csv", "BattleAnimationDynamicSpriteData.csv", row[6])
+    fixed = b""
+    if "Mount" in row[6] or "Mounted" in row[7]:  # the rider is on a second sheet
+        fixed = graphic("BattleAnimationStaticSpriteTable.csv", "BattleAnimationStaticSpriteData.csv", row[7], 1)
+    return frame_image(rom, off(where[script]) + shift, off(where[sub]) + shift, sheet, colors, fixed)
+
+def look_picture(cls, name, colors, scale=1, row=None):
+    """The standing sprite above its colour swatches."""
+    try:
+        sprite = sprite_image(cls, row or definitions(cls, name)[0], colors)
+    except Exception:
+        sprite = Image.new("RGBA", (1, 1))
+    sprite = sprite.resize((sprite.width * 2, sprite.height * 2), Image.NEAREST)
+    img = Image.new("RGBA", (max(100, sprite.width), sprite.height + 34))
+    img.alpha_composite(sprite, ((img.width - sprite.width) // 2, 0))
+    for i, c in enumerate(colors[1:16]):
+        x, y = i % 5 * 20 + (img.width - 100) // 2, sprite.height + 4 + i // 5 * 10
+        img.paste(c + (255,), (x, y, x + 20, y + 10))
+    return ImageTk.PhotoImage(img.resize((img.width * scale, img.height * scale), Image.NEAREST))
+
+def write_looks(table_rows):
+    backup(looks_file)
+    with open(looks_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table_rows)
+
+def add_look(data, who, cls, pal):
+    used = {r[0] for r in data if r}
+    number = next(n for n in range(999) if f"BattlePalette{n:02X}" not in used)
+    data.append([f"BattlePalette{number:02X}", who, cls, pal])
+
+def set_look(name, cls, pal):
+    """Change a character's existing color entry. The table cannot grow."""
+    data = [r for r in rows(looks_file) if r]
+    mine = [r for r in data if r[1] == name and r[2] == cls]
+    if not mine:
+        return False
+    mine[0][3] = pal
+    write_looks(data)
+    return True
+
+def copy_looks(source, target):
+    """Copy battle colors wherever the target already has an entry for that class."""
+    for r in [r for r in rows(looks_file)[1:] if len(r) > 3 and r[1] == source]:
+        set_look(target, r[2], r[3])
+
+def new_palette(name, cls, colors):
+    """Overwrite this character's own palette; there is no room for new ones."""
+    pal = palette_of(name, cls)
+    users = {r[1] for r in rows(looks_file)[1:] if len(r) > 3 and r[3] == pal}
+    if users != {name}:
+        raise ValueError("Custom colors need a palette only this character uses, and the game has no room for a new one.")
+    label = lookup(pal_data, lookup(pal_table, pal))
+    path = asset(label, "_BattlePaletteInstaller.asm")
+    size = len(path.read_bytes())
+    words = [(r >> 3) | (g >> 3) << 5 | (b >> 3) << 10 for r, g, b in colors[1:]]
+    backup(path)
+    path.write_bytes(b"".join(w.to_bytes(2, "little") for w in words)[:size])
+
+def repair_palette_tables():
+    """Undo entries an earlier version added; they overwrote the data after them."""
+    changed = False
+    for path in (pal_table, pal_data, looks_file):
+        saved = path.with_name(path.name + ".original")
+        if saved.exists() and len(rows(path)) > len(rows(saved)):
+            shutil.copy(saved, path)
+            changed = True
+    inst = installers / "_BattlePaletteInstaller.asm"
+    text = inst.read_text(encoding="utf-8")
+    cleaned = "".join(l for l in text.splitlines(True) if "BA_Custom_" not in l)
+    if cleaned != text:
+        inst.write_text(cleaned, encoding="utf-8")
+        changed = True
+    if changed:
+        messagebox.showinfo("Project repaired", "Extra battle color entries from an earlier version were removed "
+                            "because they could break the game. Choose battle colors again where needed.")
+
+repair_palette_tables()
+
+look_frame = ttk.Frame(right)
+look_frame.grid(row=1, column=6, rowspan=18, padx=16, sticky="n")
+ttk.Label(look_frame, text="In battle").pack()
+look_label = ttk.Label(look_frame, text="")
+look_label.pack(pady=4)
+
+def show_look():
+    if "sprite_owner" in globals() and current[0]:
+        owner = sprite_owner(current[0], fields["Class"].get())
+        sprite_label.config(text=f"Sprite: {nicks().get(owner, owner)}'s" if owner else "Sprite: generic")
+    try:
+        name, cls = current[0], fields["Class"].get()
+        look_label.photo = look_picture(cls, name, colors_of(palette_of(name, cls)))
+        look_label.config(image=look_label.photo, text="")
+    except Exception:
+        look_label.config(image="", text="No battle colors\nfor this class")
+
+def choose_look():
+    name, cls = current[0], fields["Class"].get()
+    if not name or not definitions(cls, name):
+        messagebox.showinfo("Battle look", "This class has no battle animation to preview.")
+        return
+    choices = {palette_of(name, cls), definitions(cls, name)[0][8]}
+    choices |= {r[3] for r in rows(looks_file)[1:] if len(r) > 3 and r[2] == cls}
+    pictures = {}
+    for pal in sorted(filter(None, choices)):
+        try:
+            pictures[pal] = look_picture(cls, name, colors_of(pal))
+        except Exception:
+            pass
+
+    def done(pal):
+        if not set_look(name, cls, pal):
+            messagebox.showinfo("Battle look", "This character has no color entry for this class, "
+                                "and the game has no room to add one.")
+        show_look()
+
+    win = window(f"Battle look: {cls}")
+    box = tk.Text(win, width=64, height=32, cursor="arrow", bg=steps.cget("bg"))
+    scrolled(box)
+    for pal, picture in pictures.items():
+        label = pal.replace("BA_", "").replace("_Palette", "").replace("_", " ")[:28]
+        button = ttk.Button(box, text=label, image=picture, compound="top",
+                            command=lambda p=pal: (win.destroy(), done(p)))
+        button.photo = picture
+        box.window_create("end", window=button)
+    box.config(state="disabled")
+
+def edit_colors():
+    name, cls = current[0], fields["Class"].get()
+    try:
+        colors = colors_of(palette_of(name, cls))
+    except Exception:
+        messagebox.showinfo("Battle colors", "This class has no battle animation to edit.")
+        return
+    win = window("Battle colors")
+    view = ttk.Label(win)
+    view.pack(side="left", padx=8, pady=8)
+    panel_ = ttk.Frame(win, padding=8)
+    panel_.pack(side="left", fill="y")
+    grid = ttk.Frame(panel_)
+    grid.pack()
+    swatches = []
+
+    def draw():
+        view.photo = look_picture(cls, name, colors, 3)
+        view.config(image=view.photo)
+        for i, swatch in enumerate(swatches, 1):
+            swatch.config(bg="#%02x%02x%02x" % colors[i])
+
+    def recolor(i):
+        chosen = colorchooser.askcolor("#%02x%02x%02x" % colors[i], parent=win)[0]
+        if chosen:
+            colors[i] = snap(tuple(int(v) for v in chosen))
+            draw()
+
+    for i in range(1, 16):
+        swatch = tk.Button(grid, width=4, command=lambda i=i: recolor(i))
+        swatch.grid(row=(i - 1) // 3, column=(i - 1) % 3)
+        swatches.append(swatch)
+
+    def save():
+        try:
+            new_palette(name, cls, colors)
+        except Exception as error:
+            messagebox.showerror("Not saved", str(error), parent=win)
+            return
+        show_look()
+        win.destroy()
+
+    for text, command in (("Save colors", save),):
+        ttk.Button(panel_, text=text, command=command).pack(fill="x", pady=3)
+    draw()
+    return save
+
+ttk.Button(look_frame, text="Battle look...", command=choose_look).pack(fill="x", pady=2)
+ttk.Button(look_frame, text="Battle colors...", command=edit_colors).pack(fill="x", pady=2)
+
+# ---- Unique battle sprites ----
+defs_file = battle / "BattleAnimationDefinitions.csv"
+
+def original_defs():
+    saved = defs_file.with_name(defs_file.name + ".original")
+    return rows(saved if saved.exists() else defs_file)
+
+def family(cls):
+    base = cls.replace("Dismounted", "")
+    return {base, base + "Dismounted"}
+
+def unique_owners(cls):
+    """Characters who originally had their own sprite in this class."""
+    return sorted({r[3] for r in original_defs()[1:] if len(r) > 8 and r[1] in family(cls) and r[3] != "$00"})
+
+def sprite_owner(name, cls):
+    for now, was in zip(rows(defs_file), original_defs()):
+        if len(now) > 8 and now[1] in family(cls) and now[3] == name:
+            return was[3]
+    return None
+
+def set_sprite(name, cls, owner):
+    """Give name the sprite that was made for owner, or None for the class's generic one."""
+    if owner and list(chars).index(name) + 1 > 255:
+        raise ValueError("The game cannot give a unique sprite to a character this far down the list.")
+    data, first = rows(defs_file), original_defs()
+    for now, was in zip(data, first):
+        if len(now) <= 8 or now[1] not in family(cls) or was[3] == "$00":
+            continue
+        if owner and was[3] == owner:
+            now[3] = name
+        elif now[3] == name:  # give the old sprite back, or park it unused
+            now[3] = "$FF" if was[3] == name else was[3]
+    backup(defs_file)
+    with open(defs_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(data)
+    if owner:
+        pal = next((r[3] for r in rows(looks_file)[1:] if len(r) > 3 and r[1] == owner and r[2] == cls), None)
+        pal = pal or next(r[8] for r in first[1:] if len(r) > 8 and r[1] in family(cls) and r[3] == owner)
+        set_look(name, cls, pal)
+
+def choose_sprite():
+    name, cls = current[0], fields["Class"].get()
+    if not name:
+        return
+    owners = unique_owners(cls)
+    if not owners:
+        messagebox.showinfo("Battle sprite", f"{cls or 'This class'} only has the generic sprite.")
+        return
+    win = window(f"Battle sprite: {cls}")
+    known = nicks()
+
+    def done(owner):
+        try:
+            set_sprite(name, cls, owner)
+        except Exception as error:
+            messagebox.showerror("Not changed", str(error), parent=win)
+            return
+        win.destroy()
+        show_look()
+
+    first = original_defs()
+    for owner in [None] + owners:
+        row = next((r for r in first[1:] if len(r) > 8 and r[1] == cls and r[3] == (owner or "$00")), None)
+        row = row or definitions(cls, owner or "")[0]
+        try:
+            palette = colors_of((owner and palette_of(owner, cls)) or row[8])
+            picture = look_picture(cls, name, palette, row=row)
+        except Exception:
+            picture = face(pid_of(owner or name))
+        button = ttk.Button(win, text=f"{known.get(owner, owner)}'s unique sprite" if owner else "Generic class sprite",
+                            image=picture, compound="left", command=lambda o=owner: done(o))
+        button.photo = picture
+        button.pack(fill="x", padx=12, pady=2)
+    ttk.Label(win, wraplength=300, padding=8, text="A unique sprite can belong to one character. "
+              "Picking it takes it from whoever has it now.").pack()
+
+sprite_label = ttk.Label(look_frame, text="")
+sprite_label.pack(pady=(10, 2))
+ttk.Button(look_frame, text="Battle sprite...", command=choose_sprite).pack(fill="x", pady=2)
+
+# ---- Starting stats ----
+classes = rows(project / "tables/UNITS/ClassData.csv")
+class_stats = {r[0]: dict(zip(classes[0], r)) for r in classes[1:] if r}
+totals = ttk.Label(cpage, font=("", 11), padding=(8, 4), wraplength=800)
+
+def show_totals(*_):
+    base = class_stats.get(fields["Class"].get())
+    parts = []
+    for stat in ("HP", "STR", "MAG", "SKL", "SPD", "DEF", "CON", "MOV", "LUK"):
+        try:
+            own = int(fields["HPOrAutolevel" if stat == "HP" else stat].get())
+            from_class = int(base.get(stat, 0))
+            parts.append(f"{stat} {own + from_class} ({from_class}+{own})")
+        except (ValueError, TypeError, AttributeError):
+            pass
+    totals.config(text="Starting stats (class + character):  " + "    ".join(parts))
+
+for key in ("Class", "HPOrAutolevel", "STR", "MAG", "SKL", "SPD", "DEF", "CON", "MOV", "LUK"):
+    fields[key].trace_add("write", show_totals)
+fields["Class"].trace_add("write", lambda *_: root.after_idle(show_look))
+totals.pack(side="bottom", fill="x", before=holder)
+
+# ---- New characters ----
+def snap(c):
+    """Round a colour to what the SNES can show."""
+    return tuple((v >> 3) << 3 | v >> 5 for v in c[:3])
+
+def from_picture(path, zoom=1.0, dx=0.5, dy=0.0):
+    """Return (face pixel numbers, two mouth frames, 16 colours)."""
+    src = Image.open(path).convert("RGBA")
+    flat = Image.new("RGBA", src.size, src.getpixel((0, 0))[:3] + (255,))
+    flat.alpha_composite(src)
+    flat = flat.convert("RGB")
+    template = flat.size == (80, 64)
+    if not template:
+        scale = max(48 / flat.width, 64 / flat.height) * zoom
+        flat = flat.resize((max(48, round(flat.width * scale)), max(64, round(flat.height * scale))), Image.LANCZOS)
+        left, top = round((flat.width - 48) * dx), round((flat.height - 64) * dy)
+        flat = flat.crop((left, top, left + 48, top + 64))
+    if template:
+        colors = [flat.getpixel((48 + i, 0)) for i in range(16)]
+    else:
+        q = flat.quantize(16, dither=Image.Dither.NONE)
+        pal = q.getpalette()
+        order = sorted((i for _, i in q.getcolors()), key=lambda i: i != q.getpixel((0, 0)))
+        colors = [tuple(pal[i * 3:i * 3 + 3]) for i in order]
+        flat = q.convert("RGB")
+    colors = [snap(c) for c in colors] + [(0, 0, 0)] * (16 - len(colors))
+    def numbers(box):
+        part = flat.crop(box)
+        return [[min(range(16), key=lambda i: sum((a - b) ** 2 for a, b in zip(snap(part.getpixel((x, y))), colors[i])))
+                 for x in range(part.width)] for y in range(part.height)]
+    face_px = numbers((0, 0, 48, 64))
+    if template:
+        mouths = [numbers((48, 32, 80, 48)), numbers((48, 48, 80, 64))]
+    else:
+        mouths = [[row[:32] for row in face_px[32:48]] for _ in range(2)]
+    return face_px, mouths, colors
+
+def compress(data):
+    """Pack with the game's repeat, look-back and literal blocks."""
+    out, plain, i = bytearray(), bytearray(), 0
+    def flush():
+        for at in range(0, len(plain), 64):
+            chunk = plain[at:at + 64]
+            out.extend(bytes([len(chunk) - 1]) + chunk)
+        plain.clear()
+    while i < len(data):
+        run = 1
+        while run < 10 and i + run < len(data) and data[i + run] == data[i]:
+            run += 1
+        best, back = 0, 0
+        for start in range(max(0, i - 1023), i):
+            n = 0
+            while n < 17 and i + n < len(data) and data[start + n] == data[i + n]:
+                n += 1
+            if n > best:
+                best, back = n, i - start
+        if run >= 3 and run - 2 >= best - 2:
+            flush()
+            out.extend((0xF0 | (run - 3), data[i]))
+            i += run
+        elif best >= 3:
+            flush()
+            out.extend((0x80 | (best - 2) << 2 | back >> 8, back & 255))
+            i += best
+        else:
+            plain.append(data[i])
+            i += 1
+    flush()
+    return bytes(out) + b"\xff"
+
+def encode(face_px, mouths, colors):
+    """Turn pixel numbers into (graphics file, palette file)."""
+    sheet = [[0] * 128 for _ in range(32)]
+    for y in range(32):
+        sheet[y][0:48] = face_px[y]
+        sheet[y][48:96] = face_px[y + 32]
+        sheet[y][96:128] = mouths[y // 16][y % 16]
+    tiles = bytearray()
+    for ty in range(0, 32, 8):
+        for tx in range(0, 128, 8):
+            for planes in ((0, 1), (2, 3)):
+                for line in sheet[ty:ty + 8]:
+                    tiles += bytes(sum(((c >> p) & 1) << (7 - x) for x, c in enumerate(line[tx:tx + 8])) for p in planes)
+    words = [(r >> 3) | (g >> 3) << 5 | (b >> 3) << 10 for r, g, b in colors]
+    return compress(bytes(tiles)), b"".join(w.to_bytes(2, "little") for w in words)
+
+def insert(text, mark, new, last=False):
+    at = text.rfind(mark) if last else text.find(mark)
+    if at < 0:
+        raise ValueError("Could not find " + mark)
+    at = text.rfind("\n", 0, at) + 1
+    return text[:at] + new + "\n" + text[at:]
+
+MOVED = ".here  ; moved art"
+
+def save_art(pid, graphics, palette):
+    """Replace a portrait's art. Nothing else in the ROM may move."""
+    label, pal = portraits[pid]
+    name = label.replace("g4bppc", "") + ".4bpp.comp"
+    sprites = project / "graphics/portraits/sprites"
+    art = sprites / name
+    colors = sprites / f"PortraitPalette{pal.strip('$').upper()}.bin"
+    backup(art)
+    size = len(art.with_name(name + ".original").read_bytes())
+    inst = project / "graphics/portraits/_PortraitInstaller.asm"
+    text = inst.read_text(encoding="utf-8")
+    block = text[text.find("* = $5F0000"):] if "* = $5F0000" in text else ""
+    if f'"sprites/{name}"' not in block:
+        if len(graphics) <= size:
+            graphics = graphics.ljust(size, b"\xff")
+        else:  # too big for its old spot: leave a same-sized gap and use empty ROM space
+            line = re.search(rf'^[ \t]*{label}[ \t]+\.binary[ \t]+"sprites/{re.escape(name)}".*$', text, re.M)
+            if not line:
+                raise ValueError("This portrait cannot be moved, and the new art is too detailed to fit. "
+                                 "Use fewer colors or flatter shading.")
+            text = text[:line.start()] + f"\t.fill {size}  ; {label} moved" + text[line.end():]
+            if not block:
+                text = text.rstrip() + f"\n\n* = $5F0000\n.logical $3E8000\n{MOVED}\n"
+            text = insert(text, MOVED, f'\t{label} .binary "sprites/{name}"')
+            backup(inst)
+            inst.write_text(text, encoding="utf-8")
+    backup(colors)
+    art.write_bytes(graphics)
+    colors.write_bytes(palette)
+    cache.clear()
+
+def repair_portraits():
+    """Remove portrait slots from earlier versions: they overwrote game data."""
+    table_file = project / "tables/UNITS/PortraitTable.csv"
+    saved = table_file.with_name(table_file.name + ".original")
+    if len(portraits) <= 249 or not saved.exists():
+        return
+    before = {r[0]: r[PID] for r in rows(char_file.with_name(char_file.name + ".original"))[1:] if r}
+    for n, r in chars.items():
+        if r[PID].endswith("CustomPortrait"):
+            r[PID] = before.get(n, "LeifPortrait")
+    with open(char_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table)
+    for path in (table_file, project / "buildfile.asm", project / "graphics/portraits/_PortraitInstaller.asm",
+                 project / "text_dialogues/PortraitDefinitions.asm"):
+        old = path.with_name(path.name + ".original")
+        if old.exists():
+            shutil.copy(old, path)
+    portraits.clear()
+    portraits.update({r[0]: r[1:3] for r in rows(table_file)[1:] if len(r) > 2})
+    messagebox.showinfo("Project repaired", "Added portrait slots were removed because they crash the game. "
+                        "Those characters have their earlier portraits again; use Edit portrait to replace the art.")
+
+PID = head.index("PortraitID")
+repair_portraits()
+
+# art replaced by earlier versions may have changed size where it sits
+for pid_, (label_, pal_) in list(portraits.items()):
+    art_ = project / "graphics/portraits/sprites" / (label_.replace("g4bppc", "") + ".4bpp.comp")
+    saved_ = art_.with_name(art_.name + ".original")
+    if saved_.exists() and art_.stat().st_size != saved_.stat().st_size:
+        colors_ = project / "graphics/portraits/sprites" / f"PortraitPalette{pal_.strip('$').upper()}.bin"
+        try:
+            save_art(pid_, art_.read_bytes(), colors_.read_bytes())
+        except Exception as error:
+            messagebox.showerror("Portrait needs attention", f"{pid_}: {error}")
+
+def check_room(extra):
+    """Character stats and names have 196 spare bytes before other game data."""
+    used = 50 * (len(chars) - 342)  # 48 bytes of stats and a name pointer each
+    for text in re.findall(r'menutextUnit(?:New|Rep)\w+Name\s+\.text\s+"(.*?)\\n"',
+                           (project / "text_menus/UnitNames.asm").read_text(encoding="utf-8")):
+        used += len(text) + 2
+    if used + extra > 196:
+        raise ValueError(f"There is only room for {max(0, 196 - used)} more bytes of characters and names. "
+                         "Replace an existing character with a shorter name, or keep its name.")
+
+def create(ident, shown, model, image):
+    if image:
+        raise ValueError("The game has no room for extra portraits. Create the character without an image, "
+                         "then use Edit portrait on the portrait it borrows, or use Replace character.")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", ident):
+        raise ValueError("The ID must be letters and numbers only, starting with a letter.")
+    taken = {n.lower() for n in chars} | {r[0].lower() for r in rows(project / "tables/UNITS/ClassData.csv") if r}
+    if ident.lower() in taken:
+        raise ValueError("That ID is already a character or class.")
+    if not 0 < len(shown) <= 14 or '"' in shown:
+        raise ValueError("The in-game name needs 1 to 14 characters, without quotes.")
+    check_room(52 + len(shown))
+    name_file = project / "text_menus/UnitNames.asm"
+    names_asm = name_file.read_text(encoding="utf-8")
+    if len(re.findall(r"\.word\s+<>menutextUnit", names_asm)) != len(chars) + 1:
+        raise ValueError("The name list and character table are out of step, so nothing was changed.")
+    label = f"menutextUnitNew{ident}Name"
+    names_asm = insert(names_asm, ".endsection UnitNamePointersSection", f"\t\t.word\t<>{label}")
+    padded = shown + " " * (len(shown) % 2)
+    names_asm = insert(names_asm, ".endsection UnitNameTextSection", f'\t\t{label}\n\t\t\t.text "{padded}\\n"\n')
+    writes = {name_file: names_asm}
+    words = project / "text_menus/textformatter/TextEntries.txt"  # names must be listed to be drawable
+    writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + shown + "\n"
+    row = [ident] + chars[model][1:]
+    for path, text in writes.items():
+        backup(path)
+        path.write_text(text, encoding="utf-8")
+    keep()
+    table.append(row)
+    chars[ident] = row
+    backup(char_file)
+    with open(char_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table)
+    copy_looks(model, ident)
+    tree.insert("", "end", iid=ident, text=ident, image=face(pid_of(ident)))
+    regroup()
+    tree.selection_set(ident)
+    tree.see(ident)
+
+def new_character():
+    win = window("New character")
+    ident, shown, image = tk.StringVar(), tk.StringVar(), tk.StringVar()
+    model = tk.StringVar(value=current[0] or next(iter(chars)))
+    for r, (text, var) in enumerate([("ID (used in code)", ident), ("Name shown in game", shown)]):
+        ttk.Label(win, text=text).grid(row=r, column=0, sticky="e", padx=6, pady=4)
+        ttk.Entry(win, textvariable=var, width=30).grid(row=r, column=1, padx=6)
+    ttk.Label(win, text="Mimic stats of").grid(row=2, column=0, sticky="e", padx=6)
+    ttk.Combobox(win, textvariable=model, values=list(chars), state="readonly", width=28).grid(row=2, column=1, pady=4)
+    ttk.Label(win, text="The character borrows the mimicked portrait.").grid(row=3, column=0, columnspan=2, pady=4)
+
+    def ok():
+        try:
+            create(ident.get().strip(), shown.get().strip(), model.get(), image.get())
+        except Exception as error:
+            messagebox.showerror("Not created", str(error), parent=win)
+        else:
+            win.destroy()
+    ttk.Button(win, text="Create", command=ok).grid(row=5, column=0, columnspan=2, pady=8)
+
+def mimic():
+    if not current[0]:
+        return
+    def copy(source):
+        for h, value in zip(head[1:], chars[source][1:]):
+            if h != "PortraitID":
+                fields[h].set(value)
+        keep()
+        copy_looks(source, current[0])
+        show_look()
+    pick(chars, lambda n: face(pid_of(n)), copy)
+
+ttk.Button(right, text="Mimic another character...", command=mimic).grid(row=0, column=4, columnspan=2)
+ttk.Button(cbar, text="New character", command=new_character).pack(side="left", padx=(0, 6))
+
+def load_portrait(pid):
+    label, pal = portraits[pid]
+    sprites = project / "graphics/portraits/sprites"
+    raw, _ = rp.decompress((sprites / (label.replace("g4bppc", "") + ".4bpp.comp")).read_bytes(), 0, bytearray())
+    data = (sprites / f"PortraitPalette{pal.strip('$').upper()}.bin").read_bytes()
+    words = [int.from_bytes(data[i:i + 2], "little") for i in range(0, 32, 2)]
+    colors = [snap(((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3)) for w in words]
+    def pixel(x, y):
+        at = (y // 8 * 16 + x // 8) * 32 + y % 8 * 2
+        return sum((raw[at + (p // 2) * 16 + p % 2] >> (7 - x % 8) & 1) << p for p in range(4))
+    face_px = [[pixel(x, y) if y < 32 else pixel(x + 48, y - 32) for x in range(48)] for y in range(64)]
+    mouths = [[[pixel(x + 96, y + top) for x in range(32)] for y in range(16)] for top in (0, 16)]
+    return face_px, mouths, colors
+
+def edit_portrait():
+    name = current[0]
+    if not name:
+        return
+    try:
+        face_px, mouths, colors = load_portrait(pid_of(name))
+    except Exception as error:
+        messagebox.showerror("Cannot open portrait", str(error))
+        return
+    win = window("Portrait of " + name)
+    frame, color, source = tk.IntVar(value=0), tk.IntVar(value=1), [None]
+    history, playing = [], [False]
+    canvas = tk.Canvas(win, width=384, height=512, highlightthickness=0, cursor="crosshair")
+    canvas.pack(side="left", padx=8, pady=8)
+    panel = ttk.Frame(win, padding=8)
+    panel.pack(side="left", fill="y")
+
+    def picture(which):
+        img = Image.new("RGB", (48, 64))
+        for y in range(64):
+            for x in range(48):
+                part = which and x < 32 and 32 <= y < 48
+                img.putpixel((x, y), colors[mouths[which - 1][y - 32][x] if part else face_px[y][x]])
+        return img
+
+    def draw(which=None):
+        which = frame.get() if which is None else which
+        canvas.photo = ImageTk.PhotoImage(picture(which).resize((384, 512), Image.NEAREST))
+        canvas.delete("all")
+        canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
+        if which and not playing[0]:
+            canvas.create_rectangle(0, 256, 256, 384, outline="yellow", width=2)
+        for i, swatch in enumerate(swatches):
+            swatch.config(bg="#%02x%02x%02x" % colors[i], relief="sunken" if i == color.get() else "raised",
+                          bd=5 if i == color.get() else 2)
+
+    def remember():
+        history.append(([r[:] for r in face_px], [[r[:] for r in m] for m in mouths], colors[:]))
+        del history[:-40]
+
+    def restore(state):
+        face_px[:], mouths[:], colors[:] = state
+
+    def undo():
+        if history:
+            restore(history.pop())
+            draw()
+
+    def paint(event):
+        x, y, which = event.x // 8, event.y // 8, frame.get()
+        if not (0 <= x < 48 and 0 <= y < 64) or playing[0]:
+            return
+        if not which:
+            face_px[y][x] = color.get()
+        elif x < 32 and 32 <= y < 48:
+            mouths[which - 1][y - 32][x] = color.get()
+        draw()
+
+    def sample(event):
+        x, y, which = event.x // 8, event.y // 8, frame.get()
+        if 0 <= x < 48 and 0 <= y < 64:
+            part = which and x < 32 and 32 <= y < 48
+            color.set(mouths[which - 1][y - 32][x] if part else face_px[y][x])
+            draw()
+
+    canvas.bind("<Button-1>", lambda e: (remember(), paint(e)))
+    canvas.bind("<B1-Motion>", paint)
+    canvas.bind("<Button-3>", sample)
+
+    swatches = []
+    grid = ttk.Frame(panel)
+
+    def recolor(i):
+        chosen = colorchooser.askcolor("#%02x%02x%02x" % colors[i], parent=win)[0]
+        if chosen:
+            remember()
+            colors[i] = snap(tuple(int(v) for v in chosen))
+            draw()
+
+    for i in range(16):
+        swatch = tk.Button(grid, width=3, command=lambda i=i: (color.set(i), draw()))
+        swatch.bind("<Double-Button-1>", lambda e, i=i: recolor(i))
+        swatch.grid(row=i // 4, column=i % 4)
+        swatches.append(swatch)
+
+    zoom, across, down = tk.DoubleVar(value=1), tk.DoubleVar(value=0.5), tk.DoubleVar(value=0)
+
+    def reframe(_=None):
+        if source[0]:
+            restore(from_picture(source[0], zoom.get(), across.get(), down.get()))
+            draw()
+
+    def import_picture():
+        path = filedialog.askopenfilename(parent=win, filetypes=[("Images", "*.png *.bmp *.gif *.jpg")])
+        if path:
+            remember()
+            source[0] = path
+            reframe()
+
+    def copy_mouth():
+        remember()
+        mouths[:] = [[row[:32] for row in face_px[32:48]] for _ in range(2)]
+        draw()
+
+    def animate(step=0):
+        if playing[0] and win.winfo_exists():
+            draw((0, 1, 2, 1)[step % 4])
+            win.after(130, animate, step + 1)
+
+    def play():
+        playing[0] = not playing[0]
+        animate() if playing[0] else draw()
+
+    def save():
+        pid = pid_of(name)
+        sharing = [p for p, v in portraits.items() if p != pid and (v[0] == portraits[pid][0] or v[1] == portraits[pid][1])]
+        if sharing and not messagebox.askyesno("Shared art", "These also change:\n" + ", ".join(sharing[:10]), parent=win):
+            return
+        try:
+            save_art(pid, *encode(face_px, mouths, colors))
+        except Exception as error:
+            messagebox.showerror("Not saved", str(error), parent=win)
+            return
+        cache.clear()
+        fields["PortraitID"].set(pid)
+        keep()
+        backup(char_file)
+        with open(char_file, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows(table)
+        for each in chars:
+            tree.item(each, image=face(pid_of(each)))
+        big.config(image=face(pid, 3))
+        messagebox.showinfo("Saved", "Portrait saved. Build the ROM to see it.", parent=win)
+
+    ttk.Button(panel, text="Import picture...", command=import_picture).pack(fill="x")
+    for text, var, low, high in (("Zoom", zoom, 1, 4), ("Left / right", across, 0, 1), ("Up / down", down, 0, 1)):
+        ttk.Label(panel, text=text).pack(anchor="w")
+        ttk.Scale(panel, variable=var, from_=low, to=high, command=reframe).pack(fill="x")
+    ttk.Label(panel, text="Colors (double-click to change)").pack(anchor="w", pady=(10, 0))
+    grid.pack(anchor="w")
+    ttk.Label(panel, text="Left-click paints, right-click picks").pack(anchor="w")
+    for i, text in enumerate(("Face (mouth closed)", "Mouth frame 1", "Mouth frame 2")):
+        ttk.Radiobutton(panel, text=text, variable=frame, value=i, command=draw).pack(anchor="w")
+    for text, command in (("Reset mouths from face", copy_mouth), ("Play / stop mouth", play),
+                          ("Undo", undo), ("Save portrait", save)):
+        ttk.Button(panel, text=text, command=command).pack(fill="x", pady=2)
+    draw()
+    return save, draw
+
+ttk.Button(right, text="Edit portrait...", command=edit_portrait).grid(row=0, column=2, columnspan=2, sticky="s")
+
+# ---- Replace a character ----
+name_file = project / "text_menus/UnitNames.asm"
+POINTER = r"\.word\s+<>(menutextUnit\w+)"
+
+def shown_names():
+    text = name_file.read_text(encoding="utf-8")
+    words = dict(re.findall(r'(menutextUnit\w+)\s+\.text\s+"(.*?)(?:\\n)?"', text))
+    return {n: words.get(label, "").strip(" ()+").replace("[", "s") for n, label in zip(chars, re.findall(POINTER, text)[1:])}
+
+def nicks():
+    """Map each ID to its in-game name, adding the ID only when several share a name."""
+    shown = shown_names()
+    seen = list(shown.values())
+    return {n: n if not v else v if seen.count(v) == 1 or v == n else f"{v} ({n})" for n, v in shown.items()}
+
+def label_row(name):
+    shown = shown_names().get(name, "")
+    tree.item(name, text=name if shown in ("", name) else f"{shown}  ({name})")
+
+def replace_character(target, shown, model, image):
+    if shown and (len(shown) > 14 or '"' in shown):
+        raise ValueError("The in-game name can be up to 14 characters, without quotes.")
+    writes = {}
+    if shown and shown != shown_names().get(target):
+        check_room(len(shown) + 3)
+    else:
+        shown = ""
+    if shown:
+        text = name_file.read_text(encoding="utf-8")
+        place = list(re.finditer(POINTER, text))
+        if len(place) != len(chars) + 1:
+            raise ValueError("The name list and character table are out of step, so nothing was changed.")
+        spot = place[list(chars).index(target) + 1]
+        label = f"menutextUnitRep{target}Name"
+        line = f'\t\t{label}\n\t\t\t.text "{shown + " " * (len(shown) % 2)}\\n"'
+        text = text[:spot.start(1)] + label + text[spot.end(1):]
+        existing = re.compile(rf'\t\t{label}\n\t\t\t\.text ".*"')
+        if existing.search(text):
+            text = existing.sub(lambda m: line, text)
+        else:
+            text = insert(text, ".endsection UnitNameTextSection", line + "\n")
+        writes[name_file] = text
+        words = project / "text_menus/textformatter/TextEntries.txt"
+        writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + shown + "\n"
+    if image:
+        save_art(pid_of(target), *encode(*from_picture(image)))
+    for path, content in writes.items():
+        backup(path)
+        path.write_text(content, encoding="utf-8")
+    keep()
+    if model and model != target:
+        col = head.index("PortraitID")
+        for i in range(1, len(head)):
+            if i != col:
+                chars[target][i] = chars[model][i]
+        if current[0] == target:
+            for h, value in zip(head[1:], chars[target][1:]):
+                fields[h].set(value)
+    if model:
+        copy_looks(model, target)
+    backup(char_file)
+    with open(char_file, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table)
+    cache.clear()
+    for each in chars:
+        tree.item(each, image=face(pid_of(each)))
+    label_row(target)
+    tree.selection_set(target)
+    tree.see(target)
+    show()
+
+def replace_dialog(target):
+    win = window("Replace " + target)
+    shown, image = tk.StringVar(value=shown_names().get(target, target)), tk.StringVar()
+    model = tk.StringVar(value=target)
+    ttk.Label(win, image=face(pid_of(target), 2)).grid(row=0, column=0, columnspan=2, pady=6)
+    ttk.Label(win, text="New in-game name").grid(row=1, column=0, sticky="e", padx=6)
+    ttk.Entry(win, textvariable=shown, width=30).grid(row=1, column=1, padx=6)
+    ttk.Label(win, text="Take stats from").grid(row=2, column=0, sticky="e", padx=6)
+    ttk.Combobox(win, textvariable=model, values=list(chars), state="readonly", width=28).grid(row=2, column=1, pady=4)
+    ttk.Button(win, text="Choose new portrait image...", command=lambda: image.set(filedialog.askopenfilename(
+        parent=win, filetypes=[("Images", "*.png *.bmp *.gif *.jpg")]) or image.get())).grid(row=3, column=0, padx=6)
+    ttk.Label(win, textvariable=image, wraplength=250).grid(row=3, column=1)
+
+    def ok():
+        label, pal = portraits.get(pid_of(target), ("", ""))
+        sharing = [p for p, v in portraits.items() if p != pid_of(target) and (v[0] == label or v[1] == pal)]
+        if image.get() and sharing and not messagebox.askyesno("Shared art",
+                "These portraits share art or colors and will change too:\n" + ", ".join(sharing[:10]) + "\nContinue?", parent=win):
+            return
+        try:
+            replace_character(target, shown.get().strip(), model.get(), image.get())
+        except Exception as error:
+            messagebox.showerror("Not replaced", str(error), parent=win)
+        else:
+            win.destroy()
+    ttk.Button(win, text="Replace", command=ok).grid(row=4, column=0, columnspan=2, pady=8)
+
+for each in chars:
+    label_row(each)
+ttk.Button(cbar, text="Replace character",
+           command=lambda: pick(chars, lambda n: face(pid_of(n)), replace_dialog)).pack(side="left", padx=(0, 6))
+
+# ---- Events ----
+# ---- Character groups ----
+GROUPS = ["Player characters", "NPCs", "Unique enemies", "Generic enemies", "Dialogue only", "Unused"]
+
+def default_groups():
+    sides = {}
+    for path in (project / "events").glob("Chapter*.event"):
+        for who, side_ in re.findall(r"^\s*UNIT\s+(\w+),\s*(\w+)", path.read_text(encoding="utf-8"), re.M):
+            sides.setdefault(who, set()).add(side_)
+    shown, order = shown_names(), list(chars)
+    count = list(shown.values())
+    cast = order.index("Raydrik") if "Raydrik" in order else 0
+    result = {}
+    for i, n in enumerate(order):
+        seen = sides.get(n, set())
+        if re.search("Dialogue|Portrait", n):
+            group = "Dialogue only"
+        elif "Player" in seen or i < cast and n not in ("Dalsin", "Conomor", "CedChp23") or i >= 342:
+            group = "Player characters"
+        elif "Enemy" in seen:
+            group = "Generic enemies" if count.count(shown.get(n)) > 1 or n[-1].isdigit() else "Unique enemies"
+        else:
+            group = "NPCs" if "NPC" in seen else "Unused"
+        result[n] = group
+    return result
+
+def regroup():
+    result = default_groups()
+    result.update({k: v for k, v in cfg.get("groups", {}).items() if k in result})
+    for group in GROUPS:
+        iid = "group:" + group
+        if not tree.exists(iid):
+            tree.insert("", "end", iid=iid, open=group == GROUPS[0])
+    for n in chars:
+        tree.move(n, "group:" + result[n], "end")
+    for group in GROUPS:
+        tree.item("group:" + group, text=f"{group} ({len(tree.get_children('group:' + group))})")
+
+group_var = tk.StringVar()
+group_box = ttk.Combobox(cbar, textvariable=group_var, values=GROUPS, state="readonly", width=18)
+
+def move_group(_=None):
+    if current[0] and group_var.get() in GROUPS:
+        cfg.setdefault("groups", {})[current[0]] = group_var.get()
+        CONFIG.write_text(json.dumps(cfg))
+        regroup()
+        tree.see(current[0])
+
+ttk.Label(cbar, text="  Group").pack(side="left", padx=4)
+group_box.pack(side="left")
+group_box.bind("<<ComboboxSelected>>", move_group, add="+")
+tree.bind("<<TreeviewSelect>>", lambda e: current[0] and group_var.set(tree.item(tree.parent(current[0]), "text").rsplit(" (", 1)[0]), add="+")
+regroup()
+
+epage = ttk.Frame(tabs, padding=8)
+tabs.add(epage, text="Chapters")
+files = sorted((project / "events").glob("Chapter*.event"))
+
+def chapter_title(path):
+    label = "dialogue" + path.stem + "Title"
+    for d in (project / "text_dialogues").glob("*.asm"):
+        m = re.search(label + r'\s*\n\s*\.text "((?:[^"\n]|"")*)"', d.read_text(encoding="utf-8"))
+        if m:
+            return m[1].replace('""', '"')
+    return path.stem.replace("Chapter", "Chapter ")
+
+left = ttk.Frame(epage)
+left.pack(side="left", fill="y", padx=(0, 8))
+chapter_list = tk.Listbox(left, width=32, exportselection=False, activestyle="none")
+scrolled(chapter_list)
+for path in files:
+    chapter_list.insert("end", chapter_title(path))
+area = ttk.Frame(epage)
+area.pack(side="left", fill="both", expand=True)
+name_bar = ttk.Frame(area)
+name_bar.pack(fill="x", pady=(0, 6))
+ttk.Label(name_bar, text="Chapter name").pack(side="left")
+chapter_name = tk.StringVar()
+name_entry = ttk.Entry(name_bar, textvariable=chapter_name, font=("", 13))
+name_entry.pack(side="left", fill="x", expand=True, padx=6)
+
+def title_pattern(path):
+    return re.compile("(dialogue" + path.stem + r'Title\s*\n\s*\.text ")((?:[^"\n]|"")*)(")')
+
+def rename_chapter(_=None):
+    n = chapter[0]
+    new = chapter_name.get().strip()
+    if n is None or new == chapter_title(files[n]):
+        return
+    if not 0 < len(new) <= 37:
+        messagebox.showerror("Chapter name", "Use 1 to 37 characters, the length of the longest original.")
+        return
+    pattern = title_pattern(files[n])
+    for d in (project / "text_dialogues").glob("*.asm"):
+        text = d.read_text(encoding="utf-8")
+        if pattern.search(text):
+            backup(d)
+            safe = new.replace('"', '""')
+            d.write_text(pattern.sub(lambda m: m[1] + safe + m[3], text), encoding="utf-8")
+            chapter_list.delete(n)
+            chapter_list.insert(n, new)
+            chapter_list.selection_set(n)
+            if d == dialogue_file():
+                load_dialogue()
+            return
+    messagebox.showerror("Chapter name", "This chapter has no name entry to change.")
+
+name_entry.bind("<Return>", rename_chapter)
+ttk.Button(name_bar, text="Rename", command=rename_chapter).pack(side="left")
+subtabs = ttk.Notebook(area)
+subtabs.pack(fill="both", expand=True)
+pages = {}
+for text in ("Units", "Events", "Dialogue"):
+    pages[text] = ttk.Frame(subtabs, padding=6)
+    subtabs.add(pages[text], text=text)
+panel = ttk.Frame(area)  # shared by Units and Events
+block_box = ttk.Combobox(panel, state="readonly", width=40)
+block_box.pack(anchor="w", pady=4)
+side = ttk.Frame(panel, padding=(8, 0))
+side.pack(side="right", fill="y")
+middle = ttk.Frame(panel)
+middle.pack(side="left", fill="both", expand=True)
+steps = tk.Listbox(middle, font=("Consolas", 11), exportselection=False)
+scrolled(steps)
+lists += [chapter_list, steps]
+chapter, dirty = [None], {"events": False, "dialogue": False}
+names = cfg.setdefault("names", {})
+lines, blocks, span = [], {}, [0, 0]
+
+UNIT = r"UNIT\s+(\w+),\s*(\w+),\s*\[(\d+),\s*(\d+)\],\s*\[(\d+),\s*(\d+)\],\s*(\w+),\s*\[(.*?)\],\s*(\d+)\s*(.*)"
+items = [r[0] for r in rows(project / "tables/ITEMS/ItemData.csv")[1:] if r and r[0]]
+titles = {}
+
+def title(label, kind):
+    return f"{kind}: " + re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", label.strip("_"))
+
+def pretty(line):
+    known = nicks()
+    u = re.match(UNIT, line.strip())
+    if u:
+        return f"{known.get(u[1], u[1])}  |  {u[2]}  |  level {u[9]}  |  tile {u[5]},{u[6]}  |  {u[8] or 'no items'}"
+    if line.strip() == "UNIT":
+        return ""
+    m = re.match(r"\s*(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", line)
+    if m:
+        kind = "Music" if m[1] == "SET_MUSIC" else "Sound"
+        return f"{kind}: {names.get(m[1] + m[2], 'unnamed ' + m[2])}"
+    return re.sub(r"(?<![\w.])[A-Z]\w*", lambda w: known.get(w[0], w[0]), line.strip())
+
+def target_of(line):
+    """What a step links to: ("units", group), ("talk", menu entry) or None."""
+    text = line.split(";")[0]
+    group = re.search(r"Data\.(_\w+)", text)
+    if group and group[1] in blocks and lines[blocks[group[1]][1]].strip().startswith("UNIT"):
+        return "units", group[1]
+    for label in re.findall(r"\bdialogue\w+", text):
+        for key, at in talks.items():
+            if words[at].strip() == label:
+                return "talk", key
+    return None
+
+def refresh(select=None):
+    steps.delete(0, "end")
+    for line in lines[span[0]:span[1]]:
+        steps.insert("end", pretty(line))
+        if target_of(line):
+            steps.itemconfig("end", fg="#6cb6ff" if cfg.get("dark", True) else "#0b57d0")
+    if select is not None:
+        steps.selection_set(select)
+        steps.see(select)
+
+def scan():
+    blocks.clear()
+    start = None
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*(_\w+)\s*(;.*)?$", line)
+        if m:
+            start, label = i + 1, m[1]
+        elif start and re.match(r"\s*(END\d\b|UNIT\s*(;.*)?$)", line):
+            blocks[label] = [start, i]
+            start = None
+
+def show_blocks(keep_name=None):
+    units = subtabs.index("current") == 0
+    titles.clear()
+    for name, (a, b) in blocks.items():
+        if lines[b].strip().startswith("UNIT") == units:
+            titles[title(name, "Units" if units else "Scene")] = name
+    order = sorted(titles, key=lambda t: not units and "Opening" not in t)
+    block_box.config(values=order)
+    chosen = next((t for t, n in titles.items() if n == keep_name), order[0] if order else "")
+    block_box.set(chosen)
+    load_block()
+
+def load_block(_=None):
+    name = titles.get(block_box.get())
+    span[:] = blocks[name] if name else [0, 0]
+    refresh()
+
+def load_chapter(n):
+    chapter[0] = n
+    chapter_name.set(chapter_title(files[n]))
+    lines[:] = files[n].read_text(encoding="utf-8").split("\n")
+    dirty.update(events=False, dialogue=False)
+    scan()
+    load_dialogue()
+    show_tab()
+
+def choose_chapter(_=None):
+    if not chapter_list.curselection():
+        return
+    n = chapter_list.curselection()[0]
+    if n == chapter[0]:
+        return
+    if any(dirty.values()):
+        answer = messagebox.askyesnocancel("Unsaved changes", "Save this chapter first?")
+        if answer is None:
+            chapter_list.selection_clear(0, "end")
+            chapter_list.selection_set(chapter[0])
+            return
+        if answer:
+            if dirty["events"]:
+                save_events()
+            if dirty["dialogue"]:
+                save_dialogue()
+    load_chapter(n)
+
+wanted = [None]
+
+def show_tab(_=None):
+    current_tab = subtabs.index("current")
+    panel.pack_forget()
+    if current_tab < 2:
+        panel.pack(in_=pages["Units" if current_tab == 0 else "Events"], fill="both", expand=True)
+        panel.lift()
+        show_blocks(wanted[0])
+        wanted[0] = None
+    elif current_tab == 3:
+        group_pick.set("")
+        draw_chapter_map()
+
+# ---- Dialogue ----
+TEXT = re.compile(r'\s*\.text "(.*)"')
+SLOT = re.compile(r"\s*\.byte (Left|Right)_[Ss]lot\b")
+LOAD = re.compile(r"\s*\.word LoadPortrait\s*(;.*)?$")
+CLEAR = re.compile(r"\s*\.word ClearPortrait\s*(;.*)?$")
+WHO = re.compile(r"\s*\.word (\w+)_portrait\b")
+SCROLL = re.compile(r"\s*\.byte ScrollText\b")
+
+def seat(line, st):
+    """Follow which side is talking and who is seated there."""
+    if m := SLOT.match(line):
+        st["slot"] = m[1]
+    elif CLEAR.match(line):
+        st["who"].pop(st["slot"], None)
+        st["said"].discard(st["slot"])
+    elif m := WHO.match(line):
+        st["who"][st["slot"]] = m[1]
+        st["said"].discard(st["slot"])
+
+def parse(body):
+    """Split a conversation into blocks, one per text box."""
+    blocks_, part = [], []
+    for line in body:
+        part.append(line)
+        if re.match(r"\s*\.byte WaitForA\b", line):
+            blocks_.append({"lines": part})
+            part = []
+    blocks_.append({"lines": part})
+    st = {"slot": "Left", "who": {}, "said": set()}
+    for b in blocks_:
+        for line in b["lines"]:
+            if TEXT.match(line) and "slot" not in b:
+                b.update(slot=st["slot"], who=st["who"].get(st["slot"]), said=st["slot"] in st["said"])
+            seat(line, st)
+        if "slot" in b:
+            st["said"].add(b["slot"])
+    return blocks_
+
+def assemble(blocks_):
+    """Join blocks, adding only the commands that an edit made necessary."""
+    st = {"slot": "Left", "who": {}, "said": set()}
+    out = []
+    for b in blocks_:
+        lines_ = b["lines"]
+        anchor = None
+        if "slot" in b:  # just before the text and its scroll or font commands
+            anchor = next(i for i, x in enumerate(lines_) if TEXT.match(x))
+            while anchor and (SCROLL.match(lines_[anchor - 1]) or ".byte $09" in lines_[anchor - 1]):
+                anchor -= 1
+        for i, line in enumerate(lines_):
+            if i == anchor:
+                side_, who = b["slot"], b["who"]
+                add = []
+                if who and st["who"].get(side_) != who:
+                    add = [f"\t.byte {side_}_Slot"] + (["\t.word ClearPortrait"] if side_ in st["who"] else [])
+                    add += ["\t.word LoadPortrait", f"\t.word {who}_portrait"]
+                elif st["slot"] != side_:
+                    add = [f"\t.byte {side_}_Slot"]
+                for new in add:
+                    seat(new, st)
+                    out.append(new)
+                said = side_ in st["said"]
+                if said != b["said"]:
+                    b["said"] = said
+                    lines_[i:] = [x for x in lines_[i:] if not SCROLL.match(x)]
+                    if said:
+                        lines_.insert(i, "\t.byte ScrollText")
+                    b["lines"] = lines_
+                    line = lines_[i]
+            seat(line, st)
+            out.append(line)
+        if "slot" in b:
+            st["said"].add(b["slot"])
+    return out
+
+def text_of(b):
+    return "\n".join(m[1].replace('""', '"') for x in b["lines"] if (m := TEXT.match(x)))
+
+def pages_of(text, width=48):
+    lines_ = [w for part in text.split("\n") if part.strip() for w in textwrap.wrap(part, width)]
+    return [lines_[i:i + 3] for i in range(0, len(lines_), 3)]
+
+def text_lines(page):
+    out = []
+    for n, line in enumerate(page):
+        if n:
+            out.append("\t.byte NewLine")
+        safe = line.replace('"', '""')
+        out.append(f'\t.text "{safe}"')
+    return out
+
+def new_block(slot, who, page):
+    return {"lines": text_lines(page) + ["\t.byte WaitForA", ""], "slot": slot, "who": who, "said": False}
+
+def set_message(blocks_, n, slot, who, text):
+    """Change one box. Text too long for it flows into extra boxes."""
+    b, pages = blocks_[n], pages_of(text)
+    if not pages:
+        raise ValueError("Type some words, or use Delete.")
+    lines_ = b["lines"]
+    if (slot, who) != (b["slot"], b["who"]):
+        lines_ = [x for x in lines_ if not (SLOT.match(x) or LOAD.match(x) or CLEAR.match(x) or WHO.match(x))]
+        b.update(slot=slot, who=who)
+    if text != text_of(b):
+        spots = [i for i, x in enumerate(lines_) if TEXT.match(x)]
+        inside = [x for x in lines_[spots[0]:spots[-1] + 1] if not TEXT.match(x) and "NewLine" not in x]
+        lines_ = lines_[:spots[0]] + text_lines(pages[0]) + inside + lines_[spots[-1] + 1:]
+        blocks_[n + 1:n + 1] = [new_block(slot, who, p) for p in pages[1:]]
+    b["lines"] = lines_
+
+def delete_message(blocks_, n):
+    drop = (TEXT, SCROLL)
+    kept = [x for x in blocks_[n]["lines"] if not any(r.match(x) for r in drop) and "NewLine" not in x and "WaitForA" not in x]
+    del blocks_[n]
+    blocks_[n]["lines"] = kept + blocks_[n]["lines"]
+
+page_ = pages["Dialogue"]
+top = ttk.Frame(page_)
+top.pack(fill="x", pady=4)
+talk_box = ttk.Combobox(top, state="readonly", width=45)
+talk_box.pack(side="left")
+editor = ttk.Frame(page_, padding=(0, 6))
+editor.pack(side="bottom", fill="x")
+talk_middle = ttk.Frame(page_)
+talk_middle.pack(fill="both", expand=True)
+talk = tk.Listbox(talk_middle, exportselection=False, height=8)
+across_bar = ttk.Scrollbar(talk_middle, orient="horizontal", command=talk.xview)
+talk.config(xscrollcommand=across_bar.set)
+across_bar.pack(side="bottom", fill="x")
+scrolled(talk)
+lists.append(talk)
+words, talks, convo, shown_at = [], {}, [], []
+speakers = {}
+side_var, who_var = tk.StringVar(value="Left"), tk.StringVar()
+portrait_box = ttk.Label(editor)
+portrait_box.grid(row=0, column=0, rowspan=3, padx=(0, 8))
+ttk.Combobox(editor, textvariable=side_var, values=["Left", "Right"], state="readonly", width=7).grid(row=0, column=1, sticky="w")
+who_box = ttk.Combobox(editor, textvariable=who_var, state="readonly", width=34)
+who_box.grid(row=0, column=2, sticky="w", padx=6)
+entry = tk.Text(editor, height=3, width=52, wrap="word", undo=True)
+entry.grid(row=1, column=1, columnspan=2, sticky="we", pady=4)
+buttons = ttk.Frame(editor)
+buttons.grid(row=2, column=1, columnspan=2, sticky="w")
+
+def portrait_ids():
+    text = (project / "text_dialogues/PortraitDefinitions.asm").read_text(encoding="utf-8")
+    return {m[0].lower(): int(m[1], 16) for m in re.findall(r"^\s*(\w+)_portrait\s*=\s*\$(\w+)", text, re.M)}
+
+def find_speakers():
+    known = {k.lower(): v for k, v in shown_names().items() if v}
+    labels = {p: known.get(p, p.title()) for p in portrait_ids()}
+    seen = list(labels.values())
+    speakers.clear()
+    speakers.update({(v if seen.count(v) == 1 else f"{v} ({p})"): p for p, v in labels.items()})
+    who_box.config(values=sorted(speakers))
+
+def label_of(who):
+    return next((k for k, v in speakers.items() if v == who), who or "(no portrait)")
+
+def show_face(_=None):
+    number = portrait_ids().get(speakers.get(who_var.get(), who_var.get()), -1)
+    portrait_box.config(image=face(list(portraits)[number], 2) if 0 <= number < len(portraits) else "")
+
+def dialogue_file():
+    return project / "text_dialogues" / (files[chapter[0]].stem + "Dialogue.asm")
+
+def index_talks():
+    talks.clear()
+    for i, line in enumerate(words):
+        if m := re.match(r"(dialogue\w+)\s*$", line):
+            name = title(m[1].split("Chapter", 1)[-1].lstrip("0123456789xAB"), "Talk")
+            talks[name if name not in talks else f"{name} ({m[1]})"] = i
+
+def load_dialogue():
+    path = dialogue_file()
+    words[:] = path.read_text(encoding="utf-8").split("\n") if path.exists() else []
+    index_talks()
+    talk_box.config(values=list(talks))
+    talk_box.set(next(iter(talks), ""))
+    find_speakers()
+    show_talk()
+
+def body_range():
+    start = talks[talk_box.get()] + 1
+    for i in range(start, len(words)):
+        if re.match(r"dialogue\w+\s*$", words[i]):
+            break
+        if re.match(r"\s*\.byte EndText\b", words[i]):
+            return start, i + 1
+    return start, start
+
+def show_talk(_=None, select=0):
+    convo[:] = parse(words[slice(*body_range())]) if talk_box.get() in talks else []
+    talk.delete(0, "end")
+    shown_at[:] = [n for n, b in enumerate(convo) if "slot" in b]
+    for n in shown_at:
+        talk.insert("end", f"{label_of(convo[n]['who'])}:  " + text_of(convo[n]).replace("\n", " / "))
+    entry.delete("1.0", "end")
+    who_var.set("")
+    portrait_box.config(image="")
+    if shown_at:
+        select = max(0, min(select, len(shown_at) - 1))
+        talk.selection_set(select)
+        talk.see(select)
+        pick_line()
+
+def pick_line(_=None):
+    if not talk.curselection():
+        return
+    b = convo[shown_at[talk.curselection()[0]]]
+    side_var.set(b["slot"])
+    who_var.set(label_of(b["who"]))
+    entry.delete("1.0", "end")
+    entry.insert("1.0", text_of(b))
+    show_face()
+
+def commit(select):
+    start, end = body_range()
+    words[start:end] = assemble(convo)
+    index_talks()
+    dirty["dialogue"] = True
+    show_talk(select=select)
+
+def talk_action(action):
+    if not shown_at:
+        messagebox.showinfo("Dialogue", "This conversation has no text boxes to work from.")
+        return
+    at = talk.curselection()[0] if talk.curselection() else len(shown_at) - 1
+    n = shown_at[at]
+    who = speakers.get(who_var.get(), convo[n]["who"])
+    text = entry.get("1.0", "end").strip()
+    try:
+        if action == "apply":
+            set_message(convo, n, side_var.get(), who, text)
+        elif action == "add":
+            convo.insert(n + 1, new_block(side_var.get(), who, ["..."]))
+            at += 1
+        elif action == "delete":
+            if len(shown_at) == 1:
+                raise ValueError("A conversation needs at least one line.")
+            delete_message(convo, n)
+        elif 0 <= at + action < len(shown_at):
+            m = shown_at[at + action]
+            one, two = [(convo[k]["slot"], convo[k]["who"], text_of(convo[k])) for k in (n, m)]
+            set_message(convo, n, *two)
+            set_message(convo, m, *one)
+            at += action
+        else:
+            return
+    except ValueError as error:
+        messagebox.showerror("Dialogue", str(error))
+        return
+    commit(at)
+
+def save_dialogue():
+    if not words:
+        return
+    backup(dialogue_file())
+    dialogue_file().write_text("\n".join(words), encoding="utf-8")
+    dirty["dialogue"] = False
+
+talk_box.bind("<<ComboboxSelected>>", show_talk)
+talk.bind("<<ListboxSelect>>", pick_line)
+who_box.bind("<<ComboboxSelected>>", show_face)
+for text, action in [("Apply change", "apply"), ("Add line after", "add"), ("Delete line", "delete"),
+                     ("Move up", -1), ("Move down", 1)]:
+    ttk.Button(buttons, text=text, command=lambda a=action: talk_action(a)).pack(side="left", padx=(0, 4))
+ttk.Button(top, text="Save dialogue", command=save_dialogue).pack(side="right")
+
+# ---- Map ----
+import base64, gzip, zlib
+import xml.etree.ElementTree as ET
+lorom = off
+
+def draw_map(rom, shift, gfx, config, palette_at, map_data):
+    """Return (image, width, height) for a decompressed map."""
+    at_ = lorom(palette_at) + shift
+    words = [int.from_bytes(rom[at_ + i:at_ + i + 2], "little") for i in range(0, 256, 2)]
+    colors = [((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3) for w in words]
+    tiles = {}
+    def tile(entry):
+        if entry not in tiles:
+            n, pal = entry & 0x3FF, entry >> 10 & 7
+            raw = gfx[max(n - 128, 0) * 32:max(n - 128, 0) * 32 + 32].ljust(32, b"\0")
+            img = Image.new("RGB", (8, 8))
+            img.putdata([colors[pal * 16 + sum((raw[p // 2 * 16 + y * 2 + p % 2] >> (7 - x) & 1) << p for p in range(4))]
+                         for y in range(8) for x in range(8)])
+            if entry & 0x4000: img = img.transpose(Image.FLIP_LEFT_RIGHT)
+            if entry & 0x8000: img = img.transpose(Image.FLIP_TOP_BOTTOM)
+            tiles[entry] = img
+        return tiles[entry]
+    w, h = map_data[0] | map_data[1] << 8, map_data[2] | map_data[3] << 8
+    out = Image.new("RGB", (w * 16, h * 16))
+    for i in range(w * h):
+        at = map_data[4 + i * 2] | map_data[5 + i * 2] << 8
+        for k in range(4):
+            entry = config[at + k * 2] | config[at + k * 2 + 1] << 8
+            out.paste(tile(entry), (i % w * 16 + k // 2 * 8, i // w * 16 + k % 2 * 8))
+    return out, w, h
+
+mpage = ttk.Frame(subtabs, padding=6)
+subtabs.add(mpage, text="Map")
+tool = ttk.Frame(mpage, padding=(8, 0))
+tool.pack(side="right", fill="y")
+mframe = ttk.Frame(mpage)
+mframe.pack(side="left", fill="both", expand=True)
+canvas = tk.Canvas(mframe, highlightthickness=0)
+for orient, cmd, key, side_ in (("horizontal", canvas.xview, "xscrollcommand", "bottom"), ("vertical", canvas.yview, "yscrollcommand", "right")):
+    sb = ttk.Scrollbar(mframe, orient=orient, command=cmd)
+    sb.pack(side=side_, fill="x" if side_ == "bottom" else "y")
+    canvas.config(**{key: sb.set})
+canvas.pack(fill="both", expand=True)
+placing = tk.BooleanVar()
+group_pick, who_pick, weapon_pick, info = tk.StringVar(), tk.StringVar(), tk.StringVar(value="IronSword"), tk.StringVar()
+drawn, shown_units, held_unit, groups_ = {}, {}, [None], {}
+TINT = {"Player": "#3b82f6", "Enemy": "#ef4444", "NPC": "#22c55e"}
+
+def chapter_row():
+    data = rows(project / "tables/CHAPTERS/ChapterDataTable.csv")
+    name = files[chapter[0]].stem + "ChapterData"
+    return data, next((i for i, r in enumerate(data) if r and r[0] == name), None)
+
+def unpack(at):
+    rom, shift, _ = rom_data()
+    return bytes(rp.decompress(rom, lorom(at) + shift, bytearray())[0])
+
+def map_bytes(row):
+    saved = project / "maps" / (files[chapter[0]].stem + ".bin")
+    if saved.exists():
+        return bytes(rp.decompress(saved.read_bytes(), 0, bytearray())[0])
+    return unpack(int(row[4].strip("$"), 16))
+
+def render(row, data):
+    rom, shift, _ = rom_data()
+    gfx, config, pal = (int(row[i].strip("$"), 16) for i in (1, 2, 3))
+    return draw_map(rom, shift, unpack(gfx), unpack(config), pal, data)
+
+def draw_chapter_map():
+    n = chapter[0]
+    canvas.delete("all")
+    try:
+        if n not in drawn:
+            table_, i = chapter_row()
+            img, w, h = render(table_[i], map_bytes(table_[i]))
+            drawn[n] = ImageTk.PhotoImage(img.resize((w * 32, h * 32), Image.NEAREST)), w, h
+    except Exception as error:
+        canvas.create_text(20, 20, anchor="nw", fill="gray", text=f"This map cannot be drawn: {error}")
+        return
+    photo, w, h = drawn[n]
+    canvas.config(bg=steps.cget("bg"))
+    canvas.create_image(0, 0, image=photo, anchor="nw")
+    show_size()
+    canvas.config(scrollregion=(0, 0, w * 32, h * 32))
+    draw_units()
+
+def small_face(who):
+    key = ("small", pid_of(who))
+    if key not in cache:
+        cache[key] = ImageTk.PhotoImage(ImageTk.getimage(face(pid_of(who))).crop((0, 4, 48, 52)).resize((30, 30)))
+    return cache[key]
+
+def draw_units():
+    canvas.delete("unit")
+    shown_units.clear()
+    groups_.clear()
+    for name, (a, b) in blocks.items():
+        if not lines[b].strip().startswith("UNIT"):
+            continue
+        groups_[title(name, "Units")] = name
+        if group_pick.get() and group_pick.get() != title(name, "Units"):
+            continue
+        for i in range(a, b):
+            u = re.match(UNIT, lines[i].strip())
+            if u and u[1] in chars:
+                x, y = int(u[5]) * 32, int(u[6]) * 32
+                box = canvas.create_rectangle(x, y, x + 32, y + 32, outline=TINT.get(u[2], "white"), width=3, tags="unit")
+                pic = canvas.create_image(x + 1, y + 1, image=small_face(u[1]), anchor="nw", tags="unit")
+                canvas.tag_raise(box)
+                shown_units[pic] = shown_units[box] = i, box, pic
+    draw_features()
+    group_box_.config(values=[""] + list(groups_))
+
+def unit_at(event):
+    x, y = canvas.canvasx(event.x), canvas.canvasy(event.y)
+    hit = [shown_units[k] for k in canvas.find_overlapping(x, y, x, y) if k in shown_units]
+    return (hit[-1] if hit else None), int(x // 32), int(y // 32)
+
+def changed():
+    dirty["events"] = True
+    scan()
+    draw_units()
+
+def set_tile(line, x, y):
+    u = re.match(UNIT, line.strip())
+    start = (x, y) if (u[3], u[4]) == (u[5], u[6]) else (u[3], u[4])
+    rest = (" " + u[10]) if u[10] and not u[10].startswith(",") else u[10]
+    return f"          UNIT {u[1]}, {u[2]}, [{start[0]}, {start[1]}], [{x}, {y}], {u[7]}, [{u[8]}], {u[9]}{rest}"
+
+def unit_total(text):
+    return len(re.findall(r"^\s*UNIT\s+\w+,", text, re.M))
+
+def spare_units():
+    """Event data has room for about 30 units more than the original game."""
+    extra = 0
+    for f in files:
+        saved = f.with_name(f.name + ".original")
+        if f == files[chapter[0]]:
+            now = unit_total("\n".join(lines))
+        elif saved.exists():
+            now = unit_total(f.read_text(encoding="utf-8"))
+        else:
+            continue
+        extra += now - unit_total((saved if saved.exists() else f).read_text(encoding="utf-8"))
+    return 30 - extra
+
+def press(event):
+    hit, x, y = unit_at(event)
+    held_unit[0] = hit
+    photo, w, h = drawn.get(chapter[0], (None, 0, 0))
+    if hit:
+        u = re.match(UNIT, lines[hit[0]].strip())
+        info.set(f"{nicks().get(u[1], u[1])}  {u[2]}  level {u[9]}\n{u[8] or 'no items'}")
+    elif placing.get() and x < w and y < h:
+        name = groups_.get(group_pick.get())
+        who = {v: k for k, v in nicks().items()}.get(who_pick.get(), who_pick.get())
+        if not name or who not in chars:
+            messagebox.showinfo("Add unit", "Choose a unit group and a character first.")
+            return
+        a, b = blocks[name]
+        model = next((lines[i] for i in range(a, b) if re.match(UNIT, lines[i].strip())), None)
+        if not model or spare_units() <= 0:
+            messagebox.showinfo("Add unit", "No room for more units. Delete some first." if model else "That group is empty.")
+            return
+        u = re.match(UNIT, model.strip())
+        side_of = {"Player Units": "Player", "NPCs": "NPC"}.get(type_pick.get(), "Enemy")
+        if u[2] != side_of and not messagebox.askyesno("Different side",
+                f"This group's units are {u[2]}, so the new unit will be {u[2]} too. Add it anyway?"):
+            return
+        new = f"UNIT {who}, {u[2]}, [{x}, {y}], [{x}, {y}], {u[7]}, [{weapon_pick.get()}], {u[9]}{u[10] if u[10].startswith(',') else ' ' + u[10]}"
+        lines.insert(b, "          " + new)
+        changed()
+
+def drag(event):
+    if held_unit[0]:
+        _, box, pic = held_unit[0]
+        x, y = int(canvas.canvasx(event.x) // 32) * 32, int(canvas.canvasy(event.y) // 32) * 32
+        canvas.coords(box, x, y, x + 32, y + 32)
+        canvas.coords(pic, x + 1, y + 1)
+
+def drop(event):
+    if not held_unit[0]:
+        return
+    i = held_unit[0][0]
+    photo, w, h = drawn[chapter[0]]
+    x, y = int(canvas.canvasx(event.x) // 32), int(canvas.canvasy(event.y) // 32)
+    u = re.match(UNIT, lines[i].strip())
+    held_unit[0] = None
+    if 0 <= x < w and 0 <= y < h and (x, y) != (int(u[5]), int(u[6])):
+        lines[i] = set_tile(lines[i], x, y)
+        changed()
+    else:
+        draw_units()
+
+def remove(event):
+    hit = unit_at(event)[0]
+    if hit:
+        delete_unit(hit[0])
+
+def open_unit(event):
+    hit = unit_at(event)[0]
+    held_unit[0] = None
+    if hit:
+        for name, (a, b) in blocks.items():
+            if a <= hit[0] < b:
+                span[:] = [a, b]
+        edit_unit(hit[0] - span[0], re.match(UNIT, lines[hit[0]].strip()))
+        win_ = root.winfo_children()[-1]
+        win_.bind("<Destroy>", lambda e: e.widget is win_ and root.after_idle(changed), add="+")
+
+def export_map():
+    folder_ = filedialog.askdirectory(title="Folder for the Tiled files")
+    if not folder_:
+        return
+    table_, i = chapter_row()
+    data = map_bytes(table_[i])
+    every = bytearray((32).to_bytes(2, "little") * 2)
+    for n in range(1024):
+        every += (n * 8).to_bytes(2, "little")
+    stem = files[chapter[0]].stem
+    render(table_[i], bytes(every))[0].save(Path(folder_) / f"{stem}_tiles.png")
+    w, h = data[0] | data[1] << 8, data[2] | data[3] << 8
+    ids = [str((data[4 + k * 2] | data[5 + k * 2] << 8) // 8 + 1) for k in range(w * h)]
+    grid = ",\n".join(",".join(ids[y * w:(y + 1) * w]) for y in range(h))
+    (Path(folder_) / f"{stem}.tmx").write_text(
+        f'<?xml version="1.0" encoding="UTF-8"?>\n<map version="1.0" orientation="orthogonal" width="{w}" height="{h}" tilewidth="16" tileheight="16">\n'
+        f'<tileset firstgid="1" name="{stem}" tilewidth="16" tileheight="16" tilecount="1024" columns="32"><image source="{stem}_tiles.png" width="512" height="512"/></tileset>\n'
+        f'<layer name="Main" width="{w}" height="{h}"><data encoding="csv">\n{grid}\n</data></layer>\n</map>\n', encoding="utf-8")
+    messagebox.showinfo("Exported", f"Open {stem}.tmx in Tiled, save it, then use Import map.")
+
+def read_tmx(path):
+    tree_ = ET.parse(path).getroot()
+    layers = tree_.findall("layer")
+    layer = next((l for l in layers if l.get("name", "").lower() == "main"), layers[0])
+    w, h = int(layer.get("width")), int(layer.get("height"))
+    node = layer.find("data")
+    first = int(tree_.find("tileset").get("firstgid"))
+    if node.get("encoding") == "csv":
+        gids = [int(v) for v in node.text.replace("\n", "").split(",") if v.strip()]
+    elif node.get("encoding") == "base64":
+        raw = base64.b64decode(node.text.strip())
+        raw = zlib.decompress(raw) if node.get("compression") == "zlib" else gzip.decompress(raw) if node.get("compression") == "gzip" else raw
+        gids = [int.from_bytes(raw[k:k + 4], "little") for k in range(0, len(raw), 4)]
+    else:
+        raise ValueError("In Tiled, set the tile layer format to CSV.")
+    if len(gids) != w * h or any(not 0 <= g - first < 1024 for g in gids):
+        raise ValueError("Every square needs a tile from this chapter's tileset, with no flipping or rotating.")
+    return w, h, [g - first for g in gids]
+
+def install_map(path):
+    return save_map(*read_tmx(path))
+
+def current_ids():
+    table_, i = chapter_row()
+    data = map_bytes(table_[i])
+    w, h = data[0] | data[1] << 8, data[2] | data[3] << 8
+    return w, h, [(data[4 + k * 2] | data[5 + k * 2] << 8) // 8 for k in range(w * h)]
+
+def save_map(w, h, ids):
+    table_, i = chapter_row()
+    if not (15 <= w <= 64 and 10 <= h <= 64) or w * h > 1200:
+        raise ValueError("Use 15 to 64 tiles wide, 10 to 64 tall, and no more than 1200 tiles in total.")
+    data = w.to_bytes(2, "little") + h.to_bytes(2, "little") + b"".join((n * 8).to_bytes(2, "little") for n in ids)
+    packed = compress(data)
+    stem = files[chapter[0]].stem
+    offset = i * 0x1000
+    address = (0x34 + offset // 0x8000) << 16 | 0x8000 + offset % 0x8000
+    if len(packed) > 0x1000:
+        raise ValueError("This map is too large.")
+    (project / "maps").mkdir(exist_ok=True)
+    (project / "maps" / f"{stem}.bin").write_bytes(packed)
+    table_path = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    backup(table_path)
+    table_[i][4] = f"${address:06X}"
+    with open(table_path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table_)
+    build_file = project / "buildfile.asm"
+    text = build_file.read_text(encoding="utf-8")
+    if f'"maps/{stem}.bin"' not in text:
+        backup(build_file)
+        build_file.write_text(text.rstrip() + f'\n\n* = ${0x5A0000 + offset:06X}\n.logical ${address:06X}\n.binary "maps/{stem}.bin"\n.here\n', encoding="utf-8")
+    drawn.pop(chapter[0], None)
+    draw_chapter_map()
+    return w, h
+
+width_var, height_var = tk.StringVar(), tk.StringVar()
+
+def resize_map():
+    try:
+        w, h, ids = current_ids()
+        new_w, new_h = int(width_var.get()), int(height_var.get())
+        fill = max(set(ids), key=ids.count)  # the commonest tile, usually open ground
+        out = [ids[y * w + x] if x < w and y < h else fill for y in range(new_h) for x in range(new_w)]
+        cut = sum(int(m[5]) >= new_w or int(m[6]) >= new_h for l in lines if (m := re.match(UNIT, l.strip())))
+        if (new_w < w or new_h < h) and not messagebox.askyesno(
+                "Shrink map", f"Tiles on the right and bottom edges are lost, and {cut} units would be off the map. Continue?"):
+            return
+        save_map(new_w, new_h, out)
+    except Exception as error:
+        messagebox.showerror("Map not resized", str(error))
+
+def show_size():
+    photo, w, h = drawn.get(chapter[0], (None, "", ""))
+    width_var.set(w)
+    height_var.set(h)
+
+# choosing what kind of unit to add
+TYPES = {"Player Units": "Player characters", "NPCs": "NPCs", "Enemies": "Generic enemies", "Unique Enemies": "Unique enemies"}
+type_pick = tk.StringVar(value="Player Units")
+
+def names_of_type():
+    kinds = default_groups()
+    kinds.update({k: v for k, v in cfg.get("groups", {}).items() if k in kinds})
+    known = nicks()
+    return sorted(known.get(n, n) for n in chars if kinds[n] == TYPES[type_pick.get()])
+
+# deleting a unit: show what mentions it
+def references(who, skip):
+    found = []
+    for i, line in enumerate(lines):
+        text = line.split(";")[0].strip()
+        if i == skip or not re.search(rf"(?<![\w.]){who}\b", text):
+            continue
+        u = re.match(UNIT, text)
+        if u and u[7] != who:  # another copy of the same character is not a reference
+            continue
+        block = next((n for n, (a, b) in blocks.items() if a <= i < b), None)
+        found.append((i, block, "Leader of " + u[1] if u else pretty(text)))
+    return found
+
+def jump(i, block):
+    units = lines[blocks[block][1]].strip().startswith("UNIT")
+    tab = 0 if units else 1
+    wanted[0] = block
+    subtabs.select(tab)
+
+    def pick_step():
+        steps.selection_clear(0, "end")
+        steps.selection_set(i - span[0])
+        steps.see(i - span[0])
+    root.after(100, pick_step)
+
+def delete_unit(i):
+    u = re.match(UNIT, lines[i].strip())
+    who = u[1]
+    others = any((m := re.match(UNIT, l.strip())) and m[1] == who for k, l in enumerate(lines) if k != i)
+    refs = [] if others else references(who, i)
+    win = window("Delete " + nicks().get(who, who))
+
+    def confirm():
+        win.destroy()
+        del lines[i]
+        changed()
+
+    note = ("Other copies of this unit remain, so events still work." if others else
+            "These mention this unit and may break:" if refs else "No events in this chapter mention this unit.")
+    ttk.Label(win, text=note, padding=10).pack(anchor="w")
+    for at, block, text in refs:
+        row_ = ttk.Frame(win, padding=(10, 2))
+        row_.pack(fill="x")
+        ttk.Label(row_, text=f"{title(block, 'Event') if block else 'Chapter settings'}:  {text[:70]}").pack(side="left")
+        if block:
+            ttk.Button(row_, text="Jump", command=lambda a=at, b=block: (win.destroy(), jump(a, b))).pack(side="right", padx=(10, 0))
+    ttk.Button(win, text="Delete anyway" if refs else "Delete", command=confirm).pack(side="left", padx=10, pady=10)
+    ttk.Button(win, text="Cancel", command=win.destroy).pack(side="left", pady=10)
+    return confirm
+
+TILE_COLUMNS = (1, 2, 3, -2, -1)  # graphics, layout, colors, alternates, animations
+
+def write_chapter_table(table_):
+    path = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    backup(path)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table_)
+
+def make_new_map(source, w, h):
+    """A blank map for this chapter, using another chapter's tiles."""
+    if not (15 <= w <= 64 and 10 <= h <= 64) or w * h > 1200:
+        raise ValueError("Use 15 to 64 tiles wide, 10 to 64 tall, and no more than 1200 tiles in total.")
+    table_, i = chapter_row()
+    other = next(r for r in table_ if r and r[0] == files[source].stem + "ChapterData")
+    saved = project / "maps" / (files[source].stem + ".bin")
+    if saved.exists():
+        data = bytes(rp.decompress(saved.read_bytes(), 0, bytearray())[0])
+    else:
+        data = unpack(int(other[4].strip("$"), 16))
+    ids = [(data[k] | data[k + 1] << 8) // 8 for k in range(4, len(data), 2)]
+    for column in TILE_COLUMNS:
+        table_[i][column] = other[column]
+    write_chapter_table(table_)
+    def visible(n):  # skip the black void around indoor maps
+        one = (1).to_bytes(2, "little") * 2 + (n * 8).to_bytes(2, "little")
+        pixels = render(table_[i], one)[0].convert("L").tobytes()
+        return sum(pixels) / len(pixels) > 30
+    ranked = sorted(set(ids), key=ids.count, reverse=True)
+    save_map(w, h, [next((n for n in ranked if visible(n)), ranked[0])] * (w * h))
+
+def restore_map():
+    """Remove a custom map so the chapter uses its original one again."""
+    table_, i = chapter_row()
+    path = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    saved = path.with_name(path.name + ".original")
+    stem = files[chapter[0]].stem
+    if not saved.exists() or not (project / "maps" / f"{stem}.bin").exists():
+        raise ValueError("This chapter already uses its original map.")
+    old = next(r for r in rows(saved) if r and r[0] == table_[i][0])
+    for column in TILE_COLUMNS + (4,):
+        table_[i][column] = old[column]
+    write_chapter_table(table_)
+    build_file = project / "buildfile.asm"
+    text = build_file.read_text(encoding="utf-8")
+    block = rf'\n\n\* = \$\w+\n\.logical \$\w+\n\.binary "maps/{stem}\.bin"\n\.here'
+    build_file.write_text(re.sub(block, "", text), encoding="utf-8")
+    (project / "maps" / f"{stem}.bin").unlink()
+    drawn.pop(chapter[0], None)
+    draw_chapter_map()
+
+def new_map():
+    win = window("New map")
+    titles_ = [chapter_list.get(k) for k in range(chapter_list.size())]
+    style_, w, h = tk.StringVar(value=titles_[chapter[0]]), tk.StringVar(value="24"), tk.StringVar(value="20")
+    for row_, (text, var) in enumerate((("Use the tiles from", style_), ("Width", w), ("Height", h))):
+        ttk.Label(win, text=text).grid(row=row_, column=0, sticky="e", padx=6, pady=4)
+        box_ = ttk.Combobox(win, textvariable=var, values=titles_, state="readonly", width=38) if not row_ else ttk.Entry(win, textvariable=var, width=6)
+        box_.grid(row=row_, column=1, sticky="w", padx=6)
+
+    def ok():
+        try:
+            make_new_map(titles_.index(style_.get()), int(w.get()), int(h.get()))
+        except Exception as error:
+            messagebox.showerror("No new map", str(error), parent=win)
+        else:
+            win.destroy()
+    ttk.Label(win, wraplength=360, text="This replaces the chapter's map right away. Export it for Tiled to paint it.").grid(row=3, column=0, columnspan=2, pady=6)
+    ttk.Button(win, text="Create", command=ok).grid(row=4, column=0, columnspan=2, pady=8)
+
+def delete_map():
+    if messagebox.askyesno("Delete map", "Delete this chapter's custom map and bring back the original?"):
+        try:
+            restore_map()
+        except Exception as error:
+            messagebox.showinfo("Delete map", str(error))
+
+def import_map():
+    path = filedialog.askopenfilename(filetypes=[("Tiled map", "*.tmx")])
+    if not path:
+        return
+    try:
+        w, h = install_map(path)
+    except Exception as error:
+        messagebox.showerror("Map not imported", str(error))
+        return
+    outside = sum(int(m[5]) >= w or int(m[6]) >= h for l in lines if (m := re.match(UNIT, l.strip())))
+    messagebox.showinfo("Imported", f"Map saved. {outside} units are now outside it; move or delete them. "
+                        "Houses, doors and scenes still use the old map's tiles.")
+
+ttk.Label(tool, text="Show / add to group").pack(anchor="w")
+group_box_ = ttk.Combobox(tool, textvariable=group_pick, state="readonly", width=26)
+group_box_.pack()
+group_box_.bind("<<ComboboxSelected>>", lambda e: draw_units(), add="+")
+ttk.Checkbutton(tool, text="Click map to add a unit", variable=placing).pack(anchor="w", pady=(10, 2))
+ttk.Label(tool, text="Unit type").pack(anchor="w")
+type_box_ = ttk.Combobox(tool, textvariable=type_pick, values=list(TYPES), state="readonly", width=26)
+type_box_.pack()
+ttk.Label(tool, text="Character").pack(anchor="w")
+who_box_ = ttk.Combobox(tool, textvariable=who_pick, state="readonly", width=26, postcommand=lambda: who_box_.config(values=names_of_type()))
+who_box_.pack()
+ttk.Label(tool, text="Starting item").pack(anchor="w")
+ttk.Combobox(tool, textvariable=weapon_pick, values=items, width=26).pack()
+ttk.Label(tool, textvariable=info, wraplength=200).pack(anchor="w", pady=8)
+ttk.Label(tool, text="Drag: move  Double-click: edit\nRight-click: delete\nShift+right-click: clear tile\nBlue player, red enemy, green NPC").pack(anchor="w")
+type_box_.bind("<<ComboboxSelected>>", lambda e: (who_pick.set(""), who_box_.config(values=names_of_type())), add="+")
+size_row = ttk.Frame(tool)
+ttk.Label(tool, text="Map size in tiles (width x height)").pack(anchor="w", pady=(10, 0))
+size_row.pack(anchor="w")
+ttk.Entry(size_row, textvariable=width_var, width=5).pack(side="left")
+ttk.Label(size_row, text=" x ").pack(side="left")
+ttk.Entry(size_row, textvariable=height_var, width=5).pack(side="left")
+ttk.Button(size_row, text="Resize", command=resize_map).pack(side="left", padx=6)
+map_buttons = ttk.Frame(tool)
+map_buttons.pack(fill="x", pady=4)
+for k, (text, command) in enumerate((("Save units", lambda: save_events()), ("Export for Tiled", export_map), ("Import map", import_map),
+                                     ("New map", new_map), ("Delete map", delete_map))):
+    ttk.Button(map_buttons, text=text, command=command).grid(row=k // 2, column=k % 2, sticky="ew", padx=1, pady=1)
+canvas.bind("<Button-1>", press)
+canvas.bind("<B1-Motion>", drag)
+canvas.bind("<ButtonRelease-1>", drop)
+canvas.bind("<Double-Button-1>", open_unit)
+canvas.bind("<Button-3>", remove)
+
+# ---- Gate, houses, shops and doors ----
+XY = r"\[(\d+), (\d+)\]"
+BADGE = {"gate": ("G", "#facc15"), "house": ("H", "#fb923c"), "shop": ("S", "#22d3ee"), "door": ("D", "#c084fc")}
+feature_marks, held_mark, pending = {}, [None], [None]
+
+def location_range(text_lines):
+    a = next((i for i, l in enumerate(text_lines) if l.strip().startswith("_LocationEventDefinitions")), None)
+    if a is None:
+        return 0, 0
+    return a, next(i for i in range(a, len(text_lines)) if text_lines[i].strip().startswith("END_DEFINITION_ARRAY"))
+
+def definitions_in(text_lines):
+    """(event label, first line, last line, position) for each map location event."""
+    a, b = location_range(text_lines)
+    found, start, label = [], None, None
+    for i in range(a, b):
+        l = text_lines[i].strip()
+        if m := re.match(r"EVENT \w+, (\w+)", l):
+            start, label, where = i, m[1], None
+        elif start is not None and (m := re.match("macroECCheckCoordinates " + XY, l)):
+            where = int(m[1]), int(m[2])
+        elif start is not None and l == "END_DEFINITION":
+            found.append((label, start, i, where))
+            start = None
+    return found
+
+def body_of(label):
+    """Line numbers belonging to an event's script."""
+    start = next((i for i, l in enumerate(lines) if re.match(rf"\s*{label}\b", l)), None)
+    if start is None:
+        return range(0)
+    return range(start, next((i for i in range(start, len(lines)) if re.match(r"\s*END\d\b", lines[i])), start))
+
+def house_line(label):
+    return next((i for i in body_of(label) if "macroItemHouse " in lines[i]), None)
+
+def shop_lines():
+    """Shop positions that the chapter currently switches on."""
+    active = {m[1] for l in lines if (m := re.match(r"\s*macroECShop \w+\.(\w+)", l))}
+    label = None
+    for i, l in enumerate(lines):
+        if m := re.match(r"\s*(_\w+)\b", l):
+            label = m[1]
+        if (m := re.search("SHOP " + XY, l)) and label in active:
+            yield i, label, (int(m[1]), int(m[2]))
+
+def features():
+    found = {}
+    for label, a, b, where in definitions_in(lines):
+        if where:
+            kind = "gate" if label == "_EndingEvent" else "house"
+            found.setdefault((kind, where), label)
+    for i, label, where in shop_lines():
+        found[("shop", where)] = label
+    for l in lines:
+        if m := re.match(r"\s*macroECDoor \w+, " + XY + r", (\w+)", l):
+            found[("door", (int(m[1]), int(m[2])))] = m[3]
+    return [(kind, where, label) for (kind, where), label in found.items()]
+
+def draw_features():
+    canvas.delete("feature")
+    feature_marks.clear()
+    for kind, (x, y), label in features():
+        letter, color = BADGE[kind]
+        wrong = terrain_missing(kind, (x, y)) is not None
+        a = canvas.create_rectangle(x * 32, y * 32, x * 32 + 15, y * 32 + 15, fill=color,
+                                    outline="red" if wrong else "black", width=3 if wrong else 1, tags="feature")
+        b = canvas.create_text(x * 32 + 8, y * 32 + 8, text=letter, fill="black", font=("", 9, "bold"), tags="feature")
+        feature_marks[a] = feature_marks[b] = (kind, (x, y), label)
+
+def mark_at(event):
+    x, y = canvas.canvasx(event.x), canvas.canvasy(event.y)
+    hit = [feature_marks[k] for k in canvas.find_overlapping(x, y, x, y) if k in feature_marks]
+    return (hit[-1] if hit else None), int(x // 32), int(y // 32)
+
+def original_tile(kind):
+    """The tile the game expects for this kind of place, taken from the untouched chapter."""
+    text = original_text(files[chapter[0]]).split("\n")
+    where = None
+    if kind in ("gate", "house"):
+        where = next((w_ for label, a, b, w_ in definitions_in(text) if w_ and (label == "_EndingEvent") == (kind == "gate")), None)
+    else:
+        m = re.search(("SHOP " if kind == "shop" else r"macroECDoor \w+, ") + XY, "\n".join(text))
+        where = m and (int(m[1]), int(m[2]))
+    if not where:
+        return None
+    path = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    saved = path.with_name(path.name + ".original")
+    name = files[chapter[0]].stem + "ChapterData"
+    data = unpack(int(next(r for r in rows(saved if saved.exists() else path) if r and r[0] == name)[4].strip("$"), 16))
+    at = 4 + (where[1] * (data[0] | data[1] << 8) + where[0]) * 2
+    return (data[at] | data[at + 1] << 8) // 8
+
+def terrain_missing(kind, where):
+    """The tile to paint if this spot lacks the terrain the game needs, else None."""
+    wanted_tile = original_tile(kind)
+    if wanted_tile is None:
+        return None
+    table_, i = chapter_row()
+    terrain = unpack(int(table_[i][2].strip("$"), 16))[8192:]
+    w, h, ids = current_ids()
+    if where[0] < w and where[1] < h and terrain[ids[where[1] * w + where[0]]] == terrain[wanted_tile]:
+        return None
+    return wanted_tile
+
+def tile_help(kind, tile):
+    name = {"gate": "gate", "house": "house door", "shop": "shop", "door": "door"}[kind]
+    return (f"Red outline: the game needs a {name} tile here. Paint it in Tiled: "
+            f"tileset row {tile // 32 + 1}, column {tile % 32 + 1}.")
+
+def features_changed():
+    dirty["events"] = True
+    save_events()
+    draw_units()
+
+def move_feature(kind, old, new):
+    if any(where == new for _, where, _ in features()):
+        messagebox.showinfo("Move", "Something is already on that tile.")
+        return
+    starts = {"gate": ("macroECCheckCoordinates",), "house": ("macroECCheckCoordinates", "macroItemHouse"),
+              "shop": ("SHOP",), "door": ("macroECDoor",)}[kind]
+    for i, l in enumerate(lines):
+        if any(s in l for s in starts):
+            lines[i] = l.replace(f"[{old[0]}, {old[1]}]", f"[{new[0]}, {new[1]}]")
+    features_changed()
+
+def add_house(x, y):
+    """Switch on one of the chapter's house events that is not in use."""
+    original = original_text(files[chapter[0]]).split("\n")
+    used = {label for label, *_ in definitions_in(lines)}
+    spare = [(label, a, b) for label, a, b, where in definitions_in(original)
+             if where and label != "_EndingEvent" and label not in used and house_line(label) is not None]
+    if not spare:
+        messagebox.showinfo("Add house", "All of this chapter's item houses are already on the map.")
+        return
+    label, a, b = spare[0]
+    block = [re.sub("macroECCheckCoordinates " + XY, f"macroECCheckCoordinates [{x}, {y}]", l) for l in original[a:b + 1]]
+    end = location_range(lines)[1]
+    lines[end:end] = block
+    i = house_line(label)
+    lines[i] = re.sub(XY, f"[{x}, {y}]", lines[i])
+    features_changed()
+
+def add_shop(x, y):
+    if list(shop_lines()):
+        messagebox.showinfo("Add shop", "This chapter has one shop. Drag it where you want it.")
+        return
+    name = next((m[1] for l in original_text(files[chapter[0]]).split("\n")
+                 if (m := re.match(r"\s*macroECShop (\w+\.\w+)", l))), None)
+    at = next((i for i, l in enumerate(lines) if l.strip().startswith("_ShopEventDefinitions")), None)
+    if not name or at is None:
+        messagebox.showinfo("Add shop", "This chapter never had a shop, so one cannot be added.")
+        return
+    lines.insert(at + 1, "          macroECShop " + name)
+    i, _, old = next(shop_lines())
+    lines[i] = re.sub("SHOP " + XY, f"SHOP [{x}, {y}]", lines[i])
+    features_changed()
+
+def edit_feature(kind, label):
+    if kind == "house":
+        i = house_line(label)
+        if i is None:
+            messagebox.showinfo("House", "This house only talks. Edit its words in Dialogue.")
+            return
+        m = re.search(r"(macroItemHouse \w+, )(\w+)", lines[i])
+        win = window("House item")
+        item = tk.StringVar(value=m[2])
+        ttk.Combobox(win, textvariable=item, values=items, state="readonly", width=28).pack(padx=12, pady=12)
+
+        def ok():
+            lines[i] = lines[i].replace(m[1] + m[2], m[1] + item.get())
+            win.destroy()
+            features_changed()
+        ttk.Button(win, text="OK", command=ok).pack(pady=8)
+    elif kind == "shop":
+        i = next(i for i, name, _ in shop_lines() if name == label)
+        m = re.search(r"(SHOP \[\d+, \d+\], )\[(.*?)\]", lines[i])
+        new = simpledialog.askstring("Shop stock", "Items, separated by commas:", initialvalue=m[2])
+        if new is None:
+            return
+        stock = [v.strip() for v in new.split(",") if v.strip()]
+        if not stock or len(stock) > len(m[2].split(",")) + 4 or any(v not in items for v in stock):
+            messagebox.showerror("Shop stock", "Use item names exactly, and add no more than 4 extra items.")
+            return
+        lines[i] = lines[i].replace(m[0], m[1] + "[" + ", ".join(stock) + "]")
+        features_changed()
+
+def map_press(event):
+    mark, x, y = mark_at(event)
+    photo, w, h = drawn.get(chapter[0], (None, 0, 0))
+    if pending[0] and x < w and y < h:
+        add, pending[0] = pending[0], None
+        add(x, y)
+    elif mark:
+        held_mark[0] = mark
+        tile = terrain_missing(mark[0], mark[1])
+        info.set(tile_help(mark[0], tile) if tile is not None else
+                 {"gate": "Gate (seize point)", "house": "House", "shop": "Shop", "door": "Door"}[mark[0]])
+    else:
+        press(event)
+
+def map_drag(event):
+    if not held_mark[0]:
+        drag(event)
+
+def map_drop(event):
+    if not held_mark[0]:
+        return drop(event)
+    (kind, old, label), held_mark[0] = held_mark[0], None
+    photo, w, h = drawn[chapter[0]]
+    new = int(canvas.canvasx(event.x) // 32), int(canvas.canvasy(event.y) // 32)
+    if new != old and 0 <= new[0] < w and 0 <= new[1] < h:
+        move_feature(kind, old, new)
+        tile = terrain_missing(kind, new)
+        if tile is not None:
+            info.set(tile_help(kind, tile))
+
+def map_double(event):
+    mark = mark_at(event)[0]
+    if mark:
+        held_mark[0] = None
+        edit_feature(mark[0], mark[2])
+    else:
+        open_unit(event)
+
+def map_right(event):
+    mark = mark_at(event)[0]
+    if not mark:
+        return remove(event)
+    kind, where, label = mark
+    if kind not in ("house", "shop"):
+        messagebox.showinfo("Remove", "This can be moved, but not removed.")
+    elif messagebox.askyesno("Remove", f"Remove this {kind}?"):
+        if kind == "house":
+            for name, a, b, w_ in reversed(definitions_in(lines)):
+                if w_ == where:
+                    del lines[a:b + 1]
+        else:
+            lines[:] = [l for l in lines if not re.match(rf"\s*macroECShop \w+\.{label}\b", l)]
+        features_changed()
+
+def clear_tile(event):
+    w, h, ids = current_ids()
+    x, y = int(canvas.canvasx(event.x) // 32), int(canvas.canvasy(event.y) // 32)
+    if x < w and y < h:
+        ids[y * w + x] = max(set(ids), key=ids.count)
+        try:
+            save_map(w, h, ids)
+        except Exception as error:
+            messagebox.showerror("Clear tile", str(error))
+
+canvas.bind("<Shift-Button-3>", clear_tile)
+
+def want(action):
+    pending[0] = action
+    info.set("Now click the tile.")
+
+ttk.Label(tool, text="G gate  H house\nS shop  D door").pack(anchor="w", pady=(8, 2))
+ttk.Button(map_buttons, text="Add house", command=lambda: want(add_house)).grid(row=2, column=1, sticky="ew", padx=1, pady=1)
+ttk.Button(map_buttons, text="Add shop", command=lambda: want(add_shop)).grid(row=3, column=0, sticky="ew", padx=1, pady=1)
+for sequence, handler in (("<Button-1>", map_press), ("<B1-Motion>", map_drag), ("<ButtonRelease-1>", map_drop),
+                          ("<Double-Button-1>", map_double), ("<Button-3>", map_right)):
+    canvas.bind(sequence, handler)
+
+# ---- Blank chapter ----
+def original_text(path):
+    saved = path.with_name(path.name + ".original")
+    return (saved if saved.exists() else path).read_text(encoding="utf-8")
+
+def set_block(text, label, body, end):
+    """Replace what is between a label and its closing line."""
+    pattern = rf"(?m)(^[ \t]*{label}\b[^\n]*\n)(?:.*\n)*?(?=[ \t]*{end}[ \t]*(;.*)?$)"
+    new, count = re.subn(pattern, lambda m: m[1] + "".join("          " + x + "\n" for x in body), text, count=1)
+    if not count:
+        raise ValueError(f"This chapter is laid out differently ({label} was not found), so nothing was changed.")
+    return new
+
+def blank_chapter(boss, w, h):
+    n = chapter[0]
+    event_path, talk_path = files[n], dialogue_file()
+    stem = event_path.stem
+    text = original_text(event_path)
+    goal = re.search(r"_EndingEvent\s*\n\s*macroECCheckCoordinates \[(\d+), (\d+)\]", text)
+    units = {side_: re.search(rf"(?m)^\s*UNIT\s+\w+,\s*{side_},.*$", text) for side_ in ("Player", "Enemy")}
+    if not goal or not all(units.values()) or "PrepScreen" in re.findall(r"LOAD_PREP\w*|PrepScreen", text):
+        raise ValueError("This template needs a chapter with a seize point and no preparation screen, such as Chapter 1.")
+
+    def unit(side_, who, x, y, gear, level):
+        u = re.match(UNIT, units[side_][0].strip())
+        rest = u[10] if u[10].startswith(",") else " " + u[10]
+        return f"UNIT {who}, {side_}, [{x}, {y}], [{x}, {y}], {u[7] if side_ == 'Player' else boss}, [{gear}], {level}{rest}"
+
+    seize = (w - 4, 3)
+    player = [unit("Player", "Leif", 3, h - 4, "IronSword, Vulnerary", 1)]
+    enemy = [unit("Enemy", boss, *seize, "IronSword", 5)]
+    # empty every unit group, then fill the first player group and the first enemy group
+    groups = {}
+    for m in re.finditer(r"(?m)^[ \t]*(_\w+)[^\n]*\n((?:[ \t]*UNIT[ \t]+\w+,[^\n]*\n)+)[ \t]*UNIT[ \t]*(;[^\n]*)?$", text):
+        side_ = re.search(r"UNIT\s+\w+,\s*(\w+)", m[2])[1]
+        groups[m[1]] = side_
+    first = {side_: next(k for k, v in groups.items() if v == side_) for side_ in ("Player", "Enemy")}
+    for label in groups:
+        body = player if label == first["Player"] else enemy if label == first["Enemy"] else []
+        text = set_block(text, label, body, "UNIT")
+    text = set_block(text, "_TurnEventDefinitions", ["EVENT FlagAlliedDeath, eventMapDeathQuoteDummyEvent",
+                     "  TEST_FLAG_SET FlagPlayerDeath", "END_DEFINITION"], "END_DEFINITION_ARRAY")
+    for label in ("_TalkEventDefinitions", "_BattleEventDefinitions", "_ShopEventDefinitions"):
+        text = set_block(text, label, [], "END_DEFINITION_ARRAY")
+    text = set_block(text, "_LocationEventDefinitions", [
+        "EVENT FlagAlwaysZero, _EndingEvent", f"  macroECCheckCoordinates [{seize[0]}, {seize[1]}]",
+        "  CMP_WORD wCurrentPhase, Player", "  CMP_WORD aSelectedCharacterBuffer.Character, Leif",
+        "END_DEFINITION"], "END_DEFINITION_ARRAY")
+    data = f"event{stem}Data."
+    text = set_block(text, "_OpeningEvent", [
+        "SET_CAMERA_POSITION [0, 0]", "HALT_UNTIL_BYTE_SKIPPABLE bBufferINIDISP, INIDISP_Setting(false, 15)", "",
+        "SET_MUSIC $39", "YIELD", "", f"macroChapterTitlePopup dialogue{stem}Title", "",
+        f"LOAD_GROUP {data}{first['Enemy']}", "WAIT_MOVE", "YIELD", "",
+        f"LOAD_GROUP {data}{first['Player']}", "WAIT_MOVE", "YIELD", "",
+        "CALL_ASM_LOOP rlASMCSetLordIndefatigable", "", f"DIALOGUE dialogue{stem}Opening1", "YIELD"], "END3")
+    text = set_block(text, "_EndingEvent", [
+        "PLAY_SOUND_FORCED $00E0", "PAUSE_SKIPPABLE 16", "YIELD", "", "CALL_ASM_LOOP rlASMCSaveActiveUnitClearHDMA", "",
+        "SET_MUSIC $41", "YIELD", "", "CALL_ASM_LOOP rlASMCSaveChapterTurncount", "",
+        "STORE_BYTE bBufferINIDISP, INIDISP_Setting(false, 0)", "PLAY_SOUND_FORCED $00E7", "FADE_OUT $01", "YIELD", "",
+        "CALL_ASM_LOOP rlASMCChapterEnd"], "END1")
+
+    # placeholder opening conversation
+    ids = {v: k for k, v in portrait_ids().items()}
+    order = list(portraits)
+    talk = talk_path.read_text(encoding="utf-8")
+    found = re.search(rf"(?m)^dialogue{stem}Opening1[ \t]*\n(?:.*\n)*?[ \t]*\.byte EndText.*$", talk)
+    if not found:
+        raise ValueError("The opening conversation was not found, so nothing was changed.")
+    said = [f"dialogue{stem}Opening1", "\t.byte $09"]
+    for side_, who, words_ in (("Left", "Leif", "Our story begins here."), ("Right", boss, "Come and take this gate!")):
+        face_name = ids.get(order.index(pid_of(who)))
+        said += [f"\t.byte {side_}_Slot"]
+        said += ["\t.word LoadPortrait", f"\t.word {face_name}_portrait"] if face_name else []
+        said += [f'\t.text "{words_}"', "\t.byte WaitForA"]
+    said.insert(1, said.pop(1))
+    said.append("\t.byte EndText")
+    talk = talk[:found.start()] + "\n".join(said) + talk[found.end():]
+
+    # a blank map in this chapter's own tiles, with its gate at the seize point
+    table_, i = chapter_row()
+    saved_table = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    old = next(r for r in rows(saved_table.with_name(saved_table.name + ".original") if saved_table.with_name(saved_table.name + ".original").exists()
+                               else saved_table) if r and r[0] == table_[i][0])
+    source = unpack(int(old[4].strip("$"), 16))
+    old_w = source[0] | source[1] << 8
+    cell = lambda x, y: (source[4 + (y * old_w + x) * 2] | source[5 + (y * old_w + x) * 2] << 8) // 8
+    every = [cell(x, y) for y in range(source[2]) for x in range(old_w)]
+    tiles = [max(set(every), key=every.count)] * (w * h)
+    tiles[seize[1] * w + seize[0]] = cell(int(goal[1]), int(goal[2]))
+    for column in TILE_COLUMNS:
+        table_[i][column] = old[column]
+    write_chapter_table(table_)
+    save_map(w, h, tiles)
+    for path, content in ((event_path, text), (talk_path, talk)):
+        backup(path)
+        path.write_text(content, encoding="utf-8")
+    load_chapter(n)
+
+def start_blank():
+    if chapter[0] is None or any(dirty.values()):
+        messagebox.showinfo("Blank chapter", "Save your chapter changes first.")
+        return
+    win = window("Start blank chapter")
+    kinds, known = default_groups(), nicks()
+    bosses = {known.get(k, k): k for k, v in kinds.items() if v == "Unique enemies"}
+    boss, w, h = tk.StringVar(value=known.get("Weissmann", "Weissmann")), tk.StringVar(value="20"), tk.StringVar(value="16")
+    for row_, (label, var) in enumerate((("Boss", boss), ("Width", w), ("Height", h))):
+        ttk.Label(win, text=label).grid(row=row_, column=0, sticky="e", padx=6, pady=4)
+        box_ = ttk.Combobox(win, textvariable=var, values=sorted(bosses), state="readonly", width=24) if not row_ else ttk.Entry(win, textvariable=var, width=6)
+        box_.grid(row=row_, column=1, sticky="w", padx=6)
+    ttk.Label(win, wraplength=360, text=f"This REPLACES {chapter_list.get(chapter[0])}: its map, units, events and opening "
+              "conversation. Goal: Leif seizes the gate. Backups are kept.").grid(row=3, column=0, columnspan=2, padx=8, pady=8)
+
+    def ok():
+        try:
+            blank_chapter(bosses[boss.get()], int(w.get()), int(h.get()))
+        except Exception as error:
+            messagebox.showerror("Not created", str(error), parent=win)
+        else:
+            win.destroy()
+    ttk.Button(win, text="Replace with blank chapter", command=ok).grid(row=4, column=0, columnspan=2, pady=8)
+
+def restore_chapter():
+    if not messagebox.askyesno("Restore chapter", "Put back this chapter's original map, units, events and dialogue? "
+                               "All your changes to it are lost."):
+        return
+    for path in (files[chapter[0]], dialogue_file()):
+        saved = path.with_name(path.name + ".original")
+        if saved.exists():
+            shutil.copy(saved, path)
+    try:
+        restore_map()
+    except ValueError:
+        pass
+    drawn.pop(chapter[0], None)
+    load_chapter(chapter[0])
+
+chapter_buttons = ttk.Frame(area)
+chapter_buttons.pack(fill="x", before=subtabs, pady=(0, 6))
+ttk.Button(chapter_buttons, text="Start blank chapter...", command=start_blank).pack(side="left")
+ttk.Button(chapter_buttons, text="Restore original chapter", command=restore_chapter).pack(side="left", padx=6)
+
+chapter_list.bind("<<ListboxSelect>>", choose_chapter)
+block_box.bind("<<ComboboxSelected>>", load_block)
+subtabs.bind("<<NotebookTabChanged>>", show_tab)
+
+def index():
+    return steps.curselection()[0] if steps.curselection() else None
+
+def replace(i, text):
+    dirty["events"] = True
+    lines[span[0] + i] = "          " + text
+    refresh(i)
+
+def edit(_=None):
+    i = index()
+    if i is None:
+        return
+    text = lines[span[0] + i].strip()
+    sound = re.match(r"(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", text)
+    move = re.match(r"MOVE_CHAR\s+(\w+),\s*\[(\d+),\s*(\d+)\](.*)", text)
+    unit = re.match(UNIT, text)
+    if unit:
+        edit_unit(i, unit)
+    elif sound:
+        win = window("Music" if sound[1] == "SET_MUSIC" else "Sound")
+        codes = {}
+        for f in files:
+            for code in re.findall(sound[1] + r"\s+(\$\w+)", f.read_text(encoding="utf-8")):
+                codes.setdefault(code, set()).add(f.stem.replace("Chapter", "ch"))
+        labels = {f"{names.get(sound[1] + c, 'unnamed')}  [{c}; used in {', '.join(sorted(u)[:4])}]": c
+                  for c, u in sorted(codes.items())}
+        choice = ttk.Combobox(win, values=list(labels), width=60, state="readonly")
+        choice.set(next(k for k, v in labels.items() if v == sound[2]) if sound[2] in codes else "")
+        choice.pack(padx=10, pady=10)
+        name = tk.StringVar()
+        ttk.Label(win, text="Give it a name (optional):").pack()
+        ttk.Entry(win, textvariable=name, width=40).pack()
+
+        def apply():
+            code = labels.get(choice.get(), sound[2])
+            if name.get():
+                names[sound[1] + code] = name.get()
+                CONFIG.write_text(json.dumps(cfg))
+            win.destroy()
+            replace(i, f"{sound[1]} {code}")
+        ttk.Button(win, text="OK", command=apply).pack(pady=8)
+    elif move:
+        def chosen(who):
+            x = simpledialog.askinteger("Move", "Tile X", initialvalue=int(move[2]))
+            y = simpledialog.askinteger("Move", "Tile Y", initialvalue=int(move[3]))
+            if x is not None and y is not None:
+                replace(i, f"MOVE_CHAR {who}, [{x}, {y}]{move[4]}")
+        pick(chars, lambda n: face(pid_of(n)), chosen)
+    else:
+        new = simpledialog.askstring("Edit command", "Command:", initialvalue=text)
+        if new is not None:
+            replace(i, new)
+
+def edit_unit(i, u):
+    win = window("Unit")
+    known = nicks()
+    ids = {v: k for k, v in known.items()}
+    who, level = tk.StringVar(value=known.get(u[1], u[1])), tk.StringVar(value=u[9])
+    x, y = tk.StringVar(value=u[5]), tk.StringVar(value=u[6])
+    held = [v.strip() for v in u[8].split(",") if v.strip()]
+    slots = [tk.StringVar(value=held[n] if n < len(held) else "") for n in range(max(7, len(held)))]
+    portrait = ttk.Label(win, image=face(pid_of(u[1]), 2))
+    portrait.grid(row=0, column=0, columnspan=2, pady=6)
+
+    def field(row, text, var, values=None):
+        ttk.Label(win, text=text).grid(row=row, column=0, sticky="e", padx=6, pady=2)
+        widget = ttk.Combobox(win, textvariable=var, values=values, width=24) if values else ttk.Entry(win, textvariable=var, width=26)
+        widget.grid(row=row, column=1, padx=6)
+        return widget
+
+    box = field(1, "Character", who, list(ids))
+    box.bind("<<ComboboxSelected>>", lambda e: portrait.config(image=face(pid_of(ids.get(who.get(), "")), 2)))
+    field(2, "Level", level)
+    field(3, "Tile X", x)
+    field(4, "Tile Y", y)
+    def matches(var):
+        return [v for v in items if v.lower().startswith(var.get().lower())]
+
+    def complete(var):
+        if var.get() and var.get() not in items and matches(var):
+            exact = [v for v in items if v.lower() == var.get().lower()]
+            var.set((exact or matches(var))[0])
+
+    def swap(n, step):
+        if 0 <= n + step < len(slots):
+            one, two = slots[n].get(), slots[n + step].get()
+            slots[n].set(two)
+            slots[n + step].set(one)
+
+    for n, var in enumerate(slots):
+        arrows = ttk.Frame(win)
+        arrows.grid(row=5 + n, column=0, sticky="e")
+        for mark, step in (("\u25b2", -1), ("\u25bc", 1)):
+            ttk.Button(arrows, text=mark, width=2, style="Small.TButton",
+                       command=lambda n=n, step=step: swap(n, step)).pack(side="left")
+        ttk.Label(arrows, text=f" Item {n + 1}").pack(side="left", padx=(2, 6))
+        box_ = ttk.Combobox(win, textvariable=var, values=items, width=24)
+        box_.grid(row=5 + n, column=1, padx=6)
+        box_.bind("<FocusOut>", lambda e, v=var: win.after(250, lambda: win.winfo_exists() and complete(v)), add="+")
+
+    def ok():
+        if who.get() not in ids or not all(v.get().isdigit() for v in (level, x, y)):
+            messagebox.showerror("Check the unit", "Pick a listed character and use whole numbers.", parent=win)
+            return
+        start = [u[3], u[4]]
+        if start == [u[5], u[6]]:  # unit that doesn't walk in
+            start = [x.get(), y.get()]
+        for v in slots:
+            complete(v)
+        unknown = [v.get() for v in slots if v.get() and v.get() not in items and v.get() not in held]
+        if unknown:
+            messagebox.showerror("Unknown item", ", ".join(unknown), parent=win)
+            return
+        carried = ", ".join(v.get() for v in slots if v.get())
+        rest = (" " + u[10]) if u[10] and not u[10].startswith(",") else u[10]
+        win.destroy()
+        replace(i, f"UNIT {ids[who.get()]}, {u[2]}, [{start[0]}, {start[1]}], [{x.get()}, {y.get()}], "
+                   f"{u[7]}, [{carried}], {level.get()}{rest}")
+    ttk.Button(win, text="OK", command=ok).grid(row=5 + len(slots), column=0, columnspan=2, pady=8)
+    return ok
+
+def change(action):
+    i = index()
+    if not span[1]:
+        return
+    dirty["events"] = True
+    at = span[0] + (i if i is not None else span[1] - span[0] - 1)
+    if action == "add":
+        in_group = lines[span[1]].strip().startswith("UNIT")
+        if in_group and (i is None or not re.match(UNIT, lines[at].strip())):
+            messagebox.showinfo("Add unit", "Select a unit first; the new one starts as its copy.")
+            return
+        lines.insert(at + 1, lines[at] if in_group else "          PAUSE_SKIPPABLE 32")
+        span[1] += 1
+        at += 1
+    elif action == "delete" and i is not None:
+        del lines[at]
+        span[1] -= 1
+        at -= 1
+    elif i is not None and span[0] <= at + action < span[1]:
+        lines[at], lines[at + action] = lines[at + action], lines[at]
+        at += action
+    refresh(max(0, at - span[0]))
+
+def save_events():
+    if not lines:
+        return
+    path = files[chapter[0]]
+    name = titles.get(block_box.get())
+    backup(path)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    dirty["events"] = False
+    scan()
+    show_blocks(name)
+
+def follow(_=None):
+    """Open the unit group or conversation a step refers to; otherwise edit it."""
+    i = index()
+    if i is None:
+        return
+    target = target_of(lines[span[0] + i])
+    if not target:
+        edit()
+    elif target[0] == "units":
+        wanted[0] = target[1]  # show_tab opens it once the tab has changed
+        subtabs.select(0)
+    else:
+        talk_box.set(target[1])
+        subtabs.select(2)
+        show_talk()
+
+steps.bind("<Double-Button-1>", follow)
+tabs.bind("<<NotebookTabChanged>>", lambda e: refresh(index()))
+ttk.Label(side, text="Blue steps open\non double-click.").pack(pady=4)
+for text, command in [("Open", follow), ("Edit", edit), ("Add step", lambda: change("add")), ("Delete", lambda: change("delete")),
+                      ("Move up", lambda: change(-1)), ("Move down", lambda: change(1)), ("Save chapter events", save_events)]:
+    ttk.Button(side, text=text, command=command).pack(fill="x", pady=2)
+
+# ---- Debug ----
+dpage = ttk.Frame(tabs, padding=8)
+tabs.add(dpage, text="Debug")
+ttk.Label(dpage, wraplength=900, text="Hear in game builds sound_test.sfc and opens it. Start a new game and "
+          "don't skip: your choice plays as Chapter 1's opening begins. Your files and ROM are put back.").pack(anchor="w")
+dbar = ttk.Frame(dpage)
+dbar.pack(side="bottom", fill="x", pady=6)
+dmiddle = ttk.Frame(dpage)
+dmiddle.pack(fill="both", expand=True, pady=6)
+sounds = tk.Listbox(dmiddle, exportselection=False)
+scrolled(sounds)
+lists.append(sounds)
+codes_shown = []
+kind_var, code_var = tk.StringVar(value="Music"), tk.StringVar()
+COMMAND = {"Music": "SET_MUSIC", "Sound": "PLAY_SOUND_FORCED"}
+
+def list_sounds(_=None):
+    used = {}
+    for f in files:
+        for command, code in re.findall(r"(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", f.read_text(encoding="utf-8")):
+            used.setdefault((command, code), set()).add(f.stem.replace("Chapter", "ch"))
+    for key in names:  # codes named here but not used by a chapter
+        command, code = key.split("$")
+        used.setdefault((command, "$" + code), set())
+    codes_shown[:] = sorted(used, key=lambda k: (k[0] != "SET_MUSIC", int(k[1][1:], 16)))
+    sounds.delete(0, "end")
+    for command, code in codes_shown:
+        kind = "Music" if command == "SET_MUSIC" else "Sound"
+        sounds.insert("end", f"{kind} {code}   {names.get(command + code, '(unnamed)')}   "
+                             f"{', '.join(sorted(used[command, code])[:6])}")
+
+def pick_sound(_=None):
+    if sounds.curselection():
+        command, code = codes_shown[sounds.curselection()[0]]
+        kind_var.set("Music" if command == "SET_MUSIC" else "Sound")
+        code_var.set(code)
+
+def chosen_code():
+    text = code_var.get().strip().lstrip("$").upper()
+    if not re.fullmatch(r"[0-9A-F]{1,4}", text):
+        messagebox.showerror("Code", "Pick a row, or type a hex code such as 39 or 00E0.")
+        return None
+    width = 2 if kind_var.get() == "Music" else 4
+    return COMMAND[kind_var.get()], "$" + text.zfill(width)
+
+def name_sound():
+    found_ = chosen_code()
+    if found_:
+        new = simpledialog.askstring("Name", "Name for " + found_[1], initialvalue=names.get("".join(found_), ""))
+        if new is not None:
+            names["".join(found_)] = new
+            CONFIG.write_text(json.dumps(cfg))
+            list_sounds()
+
+def test_event(command, code):
+    """Return Chapter 1's event text with the chosen sound put first."""
+    path = project / "events/Chapter01.event"
+    original = path.read_bytes()
+    text = original.decode("utf-8")
+    m = re.search(r"^\s*_OpeningEvent\b.*\n", text, re.M)
+    if not m:
+        raise ValueError("Chapter 1's opening event was not found.")
+    new = [f"{command} {code}", "YIELD"] + ["PAUSE_SKIPPABLE 255"] * 4
+    added = "".join("          " + x + "\n" for x in new)
+    return path, original, (text[:m.end()] + added + text[m.end():]).encode("utf-8")
+
+def audition():
+    found_ = chosen_code()
+    if not found_:
+        return
+    rom, test = project / "fe5trans.sfc", project / "sound_test.sfc"
+    old_rom = rom.read_bytes() if rom.exists() else None
+    try:
+        path, original, patched = test_event(*found_)
+        try:
+            path.write_bytes(patched)
+            rom.unlink(missing_ok=True)
+            errors = run_build()
+            if errors or not rom.exists():
+                raise ValueError("\n".join(errors[:8]) or "No ROM was produced. See log.txt.")
+            shutil.copy(rom, test)
+        finally:
+            path.write_bytes(original)
+            if old_rom is not None:
+                rom.write_bytes(old_rom)
+        os.startfile(test)
+    except Exception as error:
+        messagebox.showerror("Sound test", str(error))
+
+sounds.bind("<<ListboxSelect>>", pick_sound)
+ttk.Combobox(dbar, textvariable=kind_var, values=list(COMMAND), state="readonly", width=8).pack(side="left")
+ttk.Label(dbar, text="  Code $").pack(side="left")
+ttk.Entry(dbar, textvariable=code_var, width=8).pack(side="left", padx=4)
+ttk.Button(dbar, text="Name it", command=name_sound).pack(side="left", padx=4)
+ttk.Button(dbar, text="Hear in game", command=audition).pack(side="left")
+list_sounds()
+tabs.bind("<<NotebookTabChanged>>", list_sounds, add="+")
+
+# ---- Toolbar ----
+def run_build():
+    for script in ("tablebuilder.bat", "build.bat"):
+        subprocess.run(["cmd", "/c", script], cwd=project, input="\n", text=True, capture_output=True)
+    log = (project / "log.txt").read_text(errors="ignore")
+    return [l for l in log.splitlines() if "error:" in l]
+
+def build():
+    errors = run_build()
+    messagebox.showinfo("Build", "\n".join(errors[:8]) if errors else "Build finished with no errors.")
+
+ttk.Button(cbar, text="Save characters", command=save_chars).pack(side="left")
+def build_and_open():
+    errors = run_build()
+    rom = project / "fe5trans.sfc"
+    if errors or not rom.exists():
+        messagebox.showerror("Build", "\n".join(errors[:8]) or "No ROM was produced. See log.txt.")
+        return
+    try:
+        os.startfile(rom)
+    except OSError as error:
+        messagebox.showerror("Open ROM", f"Built, but it could not be opened: {error}")
+
+ttk.Button(bar, text="Build ROM", command=build).pack(side="left", padx=6)
+ttk.Button(bar, text="Build + Open ROM", command=build_and_open).pack(side="left")
+
+ppage = ttk.Frame(tabs, padding=16)
+tabs.add(ppage, text="Project")
+ttk.Label(ppage, text="Current project folder").pack(anchor="w")
+ttk.Label(ppage, text=str(project), font=("", 12)).pack(anchor="w", pady=(2, 12))
+
+def open_project():
+    chosen = filedialog.askdirectory(title="Choose a Lil' Manster build folder", initialdir=project.parent)
+    if not chosen:
+        return
+    needed = ["buildfile.asm", "tables/UNITS/CharacterData.csv", "tables/UNITS/PortraitTable.csv",
+              "text_menus/UnitNames.asm", "events/Chapter01.event"]
+    missing = [n for n in needed if not (Path(chosen) / n).exists()]
+    if missing:
+        messagebox.showerror("Not a project", "That folder is missing:\n" + "\n".join(missing))
+        return
+    if not messagebox.askyesno("Load project", "Unsaved changes will be lost. Load this project?"):
+        return
+    cfg["project"] = chosen
+    CONFIG.write_text(json.dumps(cfg))
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve())])  # restart with a clean slate
+    root.destroy()
+
+ttk.Button(ppage, text="Load project...", command=open_project).pack(anchor="w")
+def theme():
+    dark = cfg.get("dark", True)
+    bg, panel, fg = ("#1e1f22", "#2b2d31", "#e6e6e6") if dark else ("#f0f0f0", "#ffffff", "#111111")
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure(".", background=bg, foreground=fg, fieldbackground=panel, bordercolor="#55575d",
+                    lightcolor=bg, darkcolor=bg, troughcolor=bg, insertcolor=fg, arrowcolor=fg)
+    style.configure("Treeview", rowheight=66, background=panel, fieldbackground=panel)
+    for name in ("TButton", "TNotebook.Tab", "TScrollbar"):
+        style.configure(name, background=panel)
+        style.map(name, background=[("active", "#4a6fa5"), ("selected", "#4a6fa5")], foreground=[("active", "#ffffff"), ("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", "#4a6fa5")])
+    style.map("TRadiobutton", background=[("active", panel)])
+    style.map("TCombobox", fieldbackground=[("readonly", panel)], foreground=[("readonly", fg)])
+    for key, value in (("background", panel), ("foreground", fg)):
+        root.option_add("*TCombobox*Listbox." + key, value)
+    root.config(bg=bg)
+    for box in lists:
+        box.config(bg=panel, fg=fg, selectbackground="#4a6fa5", selectforeground="#ffffff")
+    style.configure("Small.TButton", padding=0)
+    entry.config(bg=panel, fg=fg, insertbackground=fg)
+    style.configure("TScrollbar", arrowsize=18, width=18, background="#7a7d85")
+
+def toggle():
+    cfg["dark"] = not cfg.get("dark", True)
+    CONFIG.write_text(json.dumps(cfg))
+    theme()
+    refresh()
+
+ttk.Button(bar, text="Light / dark", command=toggle).pack(side="right")
+theme()
+def closing():
+    if not any(dirty.values()) or messagebox.askyesno("Unsaved changes", "Close without saving chapter changes?"):
+        root.destroy()
+
+root.protocol("WM_DELETE_WINDOW", closing)
+who_box_.config(values=names_of_type())
+chapter_list.selection_set(0)
+load_chapter(0)
+root.mainloop()
