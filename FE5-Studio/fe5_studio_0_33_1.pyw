@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog, colorchooser
 from PIL import Image, ImageTk
 
-VERSION = "0.28.0"
+VERSION = "0.33.1"
 CONFIG = Path.home() / ".fe5studio.json"
 try:
     cfg = json.loads(CONFIG.read_text())
@@ -183,6 +183,7 @@ cbar.pack(side="bottom", fill="x")
 holder = ttk.Frame(cpage)
 holder.pack(side="left", fill="y")
 tree = ttk.Treeview(holder, show="tree", selectmode="browse")
+tree.column("#0", width=270)  # room for the bold group names
 scrolled(tree)
 for name in chars:
     tree.insert("", "end", iid=name, text=name, image=face(pid_of(name)))
@@ -217,7 +218,7 @@ ttk.Button(right, text="Change portrait...",
 for i, h in enumerate(head[1:]):
     col = i // 18
     ttk.Label(right, text=h).grid(row=i % 18 + 1, column=col * 2, sticky="e", padx=4)
-    values = sorted({r[i + 1] for r in chars.values() if len(r) > i + 1})
+    values = sorted(portraits) if h == "PortraitID" else sorted({r[i + 1] for r in chars.values() if len(r) > i + 1})
     ttk.Combobox(right, textvariable=fields[h], values=values, width=14).grid(row=i % 18 + 1, column=col * 2 + 1)
 tree.bind("<<TreeviewSelect>>", show)
 
@@ -1017,6 +1018,15 @@ for pid_, (label_, pal_) in list(portraits.items()):
         except Exception as error:
             messagebox.showerror("Portrait needs attention", f"{pid_}: {error}")
 
+# The menu font draws wide letters in two halves, so each needs a mark before it
+WIDE = {"M": "(", "N": "+", "W": ")", "m": "[", "w": "]"}
+
+def from_menu(text):
+    return re.sub(r"\(M|\+N|\)W|\[m|\]w", lambda m: m[0][1], text)
+
+def to_menu(text):
+    return "".join(WIDE.get(c, "") + c for c in from_menu(text))
+
 def check_room(extra):
     """Character stats and names have 196 spare bytes before other game data."""
     used = 50 * (len(chars) - 342)  # 48 bytes of stats and a name pointer each
@@ -1038,18 +1048,19 @@ def create(ident, shown, model, image):
         raise ValueError("That ID is already a character or class.")
     if not 0 < len(shown) <= 14 or '"' in shown:
         raise ValueError("The in-game name needs 1 to 14 characters, without quotes.")
-    check_room(52 + len(shown))
+    check_room(52 + len(to_menu(shown)))
     name_file = project / "text_menus/UnitNames.asm"
     names_asm = name_file.read_text(encoding="utf-8")
     if len(re.findall(r"\.word\s+<>menutextUnit", names_asm)) != len(chars) + 1:
         raise ValueError("The name list and character table are out of step, so nothing was changed.")
     label = f"menutextUnitNew{ident}Name"
     names_asm = insert(names_asm, ".endsection UnitNamePointersSection", f"\t\t.word\t<>{label}")
-    padded = shown + " " * (len(shown) % 2)
+    written = to_menu(shown)
+    padded = written + " " * (len(written) % 2)
     names_asm = insert(names_asm, ".endsection UnitNameTextSection", f'\t\t{label}\n\t\t\t.text "{padded}\\n"\n')
     writes = {name_file: names_asm}
     words = project / "text_menus/textformatter/TextEntries.txt"  # names must be listed to be drawable
-    writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + shown + "\n"
+    writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + written + "\n"
     row = [ident] + chars[model][1:]
     for path, text in writes.items():
         backup(path)
@@ -1061,6 +1072,8 @@ def create(ident, shown, model, image):
     with open(char_file, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(table)
     copy_looks(model, ident)
+    if place_names():
+        check_names()
     tree.insert("", "end", iid=ident, text=ident, image=face(pid_of(ident)))
     regroup()
     tree.selection_set(ident)
@@ -1288,7 +1301,7 @@ POINTER = r"\.word\s+<>(menutextUnit\w+)"
 def shown_names():
     text = name_file.read_text(encoding="utf-8")
     words = dict(re.findall(r'(menutextUnit\w+)\s+\.text\s+"(.*?)(?:\\n)?"', text))
-    return {n: words.get(label, "").strip(" ()+").replace("[", "s") for n, label in zip(chars, re.findall(POINTER, text)[1:])}
+    return {n: from_menu(words.get(label, "")).strip() for n, label in zip(chars, re.findall(POINTER, text)[1:])}
 
 def nicks():
     """Map each ID to its in-game name, adding the ID only when several share a name."""
@@ -1305,7 +1318,7 @@ def replace_character(target, shown, model, image, angry=""):
         raise ValueError("The in-game name can be up to 14 characters, without quotes.")
     writes = {}
     if shown and shown != shown_names().get(target):
-        check_room(len(shown) + 3)
+        check_room(len(to_menu(shown)) + 3)
     else:
         shown = ""
     if shown:
@@ -1315,7 +1328,8 @@ def replace_character(target, shown, model, image, angry=""):
             raise ValueError("The name list and character table are out of step, so nothing was changed.")
         spot = place[list(chars).index(target) + 1]
         label = f"menutextUnitRep{target}Name"
-        line = f'\t\t{label}\n\t\t\t.text "{shown + " " * (len(shown) % 2)}\\n"'
+        written = to_menu(shown)
+        line = f'\t\t{label}\n\t\t\t.text "{written + " " * (len(written) % 2)}\\n"'
         text = text[:spot.start(1)] + label + text[spot.end(1):]
         existing = re.compile(rf'\t\t{label}\n\t\t\t\.text ".*"')
         if existing.search(text):
@@ -1324,7 +1338,7 @@ def replace_character(target, shown, model, image, angry=""):
             text = insert(text, ".endsection UnitNameTextSection", line + "\n")
         writes[name_file] = text
         words = project / "text_menus/textformatter/TextEntries.txt"
-        writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + shown + "\n"
+        writes[words] = words.read_text(encoding="utf-8").rstrip("\n") + "\n" + written + "\n"
     if image:
         save_art(pid_of(target), *encode(*from_picture(image)))
     if angry:
@@ -1349,6 +1363,8 @@ def replace_character(target, shown, model, image, angry=""):
     cache.clear()
     for each in chars:
         tree.item(each, image=face(pid_of(each)))
+    if shown and place_names():
+        check_names()
     label_row(target)
     tree.selection_set(target)
     tree.see(target)
@@ -1389,6 +1405,100 @@ def replace_dialog(target):
             win.destroy()
     ttk.Button(win, text="Replace", command=ok).grid(row=5, column=0, columnspan=2, pady=8)
 
+# The map pop-up only draws the first 320 letter tiles. The font builder hands tiles out in the order
+# words are listed, so names added here go at the start of the name list.
+MAP_TILES = 320
+BLOCK = ("//FE5 Studio names", "//FE5 Studio names end")
+formatter = project / "text_menus/textformatter"
+
+def place_names():
+    """Returns True if the word list changed."""
+    path = formatter / "TextEntries.txt"
+    custom = [m.rstrip() for m in re.findall(r'menutextUnit(?:New|Rep)\w+Name\s+\.text\s+"(.*?)\\n"',
+                                             name_file.read_text(encoding="utf-8"))]
+    listed = path.read_text(encoding="utf-8").split("\n")
+    old = listed[:]
+    if BLOCK[0] in listed and BLOCK[1] in listed:
+        del listed[listed.index(BLOCK[0]):listed.index(BLOCK[1]) + 1]
+    at = next((i for i, l in enumerate(listed) if l.startswith("//NAMES")), None)
+    if at is None or not custom:
+        return False
+    listed[at + 1:at + 1] = [BLOCK[0], *dict.fromkeys(custom), BLOCK[1]]
+    if listed == old:
+        return False
+    backup(path)
+    path.write_text("\n".join(listed), encoding="utf-8")
+    return True
+
+def cut_off(word_list):
+    """Unit names that would lose letters in the map pop-up, using the project's own font builder."""
+    import runpy
+    sys.path.insert(0, str(formatter))
+    try:
+        tool = runpy.run_path(str(formatter / "MenuTextFormatter.py"), run_name="fe5studio")
+    finally:
+        sys.path.remove(str(formatter))
+    base = Image.open(formatter / "Vanilla.png")
+    if base.mode != "P":
+        base = tool["convert_image"](base, (120, 40))
+    used, table_, at = tool["process_base_files"](base, (formatter / "FixedLayout.txt").read_text(encoding="utf-8").splitlines(), "layout")
+    _, table_, _ = tool["process_text_entries"](base, Image.open(formatter / "Font.png"),
+        (formatter / "Font.txt").read_text(encoding="utf-8"), word_list.read_text(encoding="utf-8").splitlines(), used, table_, at)
+    tile = {v[0].strip('"'): max(tool["c2i"](t[0], base) for t in v[1:]) for v in table_.values()}
+    found = set()
+    for word in re.findall(r'\.text\s+"(.*?)(?:\\n)?"', name_file.read_text(encoding="utf-8")):
+        word = word.rstrip()
+        word += " " * (len(word) % 2)
+        if any(tile.get(word[i:i + 2], 0) >= MAP_TILES for i in range(0, len(word), 2)):
+            found.add(from_menu(word).strip())
+    return found
+
+def check_names():
+    """Warn about names this editor's changes would cut off on the map."""
+    path = formatter / "TextEntries.txt"
+    before = path.with_name(path.name + ".original")
+    try:
+        new = cut_off(path) - (cut_off(before) if before.exists() else set())
+    except (Exception, SystemExit) as error:
+        messagebox.showwarning("Names not checked", f"The font could not be checked: {error}")
+        return
+    if new:
+        messagebox.showwarning("Cut off on the map", "These names will lose letters in the map pop-up: " +
+                               ", ".join(sorted(new)) + ".\nTry a shorter or different spelling for your new names.")
+
+def repair_names():
+    text = name_file.read_text(encoding="utf-8")
+    fixed, skipped = [], []
+    for m in list(re.finditer(r'(menutextUnit(?:New|Rep)\w+Name\s+\.text\s+")(.*?)(\\n")', text)):
+        old = m[2].rstrip(" ")
+        new = to_menu(old)
+        if new == old:
+            continue
+        padded = new + " " * (len(new) % 2)
+        try:
+            check_room(len(padded) - len(m[2]))
+        except ValueError:
+            skipped.append(from_menu(old))
+            continue
+        text = text.replace(m[0], m[1] + padded + m[3])
+        backup(name_file)
+        name_file.write_text(text, encoding="utf-8")  # so the next room check counts it
+        fixed.append(new)
+    if fixed:
+        words = project / "text_menus/textformatter/TextEntries.txt"
+        backup(words)
+        words.write_text(words.read_text(encoding="utf-8").rstrip("\n") + "\n" + "\n".join(fixed) + "\n", encoding="utf-8")
+        messagebox.showinfo("Names repaired", "Fixed cut-off wide letters in: " + ", ".join(map(from_menu, fixed)) +
+                            ".\nBuild the ROM again to see it.")
+    if skipped:
+        messagebox.showwarning("Names not repaired", "There is no room to fix: " + ", ".join(skipped) +
+                               ".\nUse Replace character to give a shorter name.")
+
+repair_names()
+if place_names():
+    messagebox.showinfo("Names updated", "Your added names were moved where the map pop-up can draw them.\n"
+                        "Build the ROM again to see it.")
+    check_names()
 for each in chars:
     label_row(each)
 ttk.Button(cbar, text="Replace character",
@@ -1420,13 +1530,20 @@ def default_groups():
         result[n] = group
     return result
 
+# older versions let the mouse wheel over the Group box move a character by accident
+if not cfg.get("lord_group_fixed"):
+    if cfg.get("groups", {}).get("Leif") == "NPCs":
+        del cfg["groups"]["Leif"]
+    cfg["lord_group_fixed"] = True
+    CONFIG.write_text(json.dumps(cfg))
+
 def regroup():
     result = default_groups()
     result.update({k: v for k, v in cfg.get("groups", {}).items() if k in result})
     for group in GROUPS:
         iid = "group:" + group
         if not tree.exists(iid):
-            tree.insert("", "end", iid=iid, open=group == GROUPS[0])
+            tree.insert("", "end", iid=iid, open=group == GROUPS[0], tags="header")
     for n in chars:
         tree.move(n, "group:" + result[n], "end")
     for group in GROUPS:
@@ -1435,15 +1552,46 @@ def regroup():
 group_var = tk.StringVar()
 group_box = ttk.Combobox(cbar, textvariable=group_var, values=GROUPS, state="readonly", width=18)
 
+def set_group(name, group):
+    """Put a character in a group by hand, or back in its automatic one (group None)."""
+    if group:
+        cfg.setdefault("groups", {})[name] = group
+    else:
+        cfg.get("groups", {}).pop(name, None)
+    CONFIG.write_text(json.dumps(cfg))
+    regroup()
+    tree.see(name)
+    group_var.set(tree.item(tree.parent(name), "text").rsplit(" (", 1)[0])
+    if "who_box_" in globals():
+        who_box_.config(values=names_of_type())
+
 def move_group(_=None):
     if current[0] and group_var.get() in GROUPS:
-        cfg.setdefault("groups", {})[current[0]] = group_var.get()
-        CONFIG.write_text(json.dumps(cfg))
-        regroup()
-        tree.see(current[0])
+        set_group(current[0], group_var.get())
 
-ttk.Label(cbar, text="  Group").pack(side="left", padx=4)
+def group_menu(event):
+    name = tree.identify_row(event.y)
+    if not name or name.startswith("group:"):
+        return
+    tree.selection_set(name)
+    now = tree.parent(name)[len("group:"):]
+    menu = tk.Menu(tree, tearoff=False)
+    menu.add_command(label="Move to group:", state="disabled")
+    for group in GROUPS:
+        menu.add_command(label=("\u2713 " if group == now else "    ") + group,
+                         command=lambda g=group: set_group(name, g))
+    menu.add_separator()
+    menu.add_command(label="    Back to automatic", command=lambda: set_group(name, None))
+    menu.tk_popup(event.x_root, event.y_root)
+
+for button in ([2, 3] if root.tk.call("tk", "windowingsystem") == "aqua" else [3]):
+    tree.bind(f"<Button-{button}>", group_menu)
+for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # scrolling must never regroup anyone
+    group_box.bind(wheel, lambda e: "break")
+
+ttk.Label(cbar, text="  Move to group").pack(side="left", padx=4)
 group_box.pack(side="left")
+ttk.Label(cbar, text="(or right-click a character)").pack(side="left", padx=4)
 group_box.bind("<<ComboboxSelected>>", move_group, add="+")
 tree.bind("<<TreeviewSelect>>", lambda e: current[0] and group_var.set(tree.item(tree.parent(current[0]), "text").rsplit(" (", 1)[0]), add="+")
 regroup()
@@ -1534,10 +1682,23 @@ def rank_level(text):
     m = re.match(r"Rank([A-E])", text or "")
     return "EDCBA".index(m[1]) + 1 if m else 0
 
+def rank_points(text):
+    """Weapon experience for "RankE", "RankD+10", "40" or "None"; each rank is 50 points."""
+    m = re.match(r"(?:Rank([A-E]))?\+?(\d*)$", (text or "").strip())
+    if not m:
+        return 0
+    return (1 + 50 * "EDCBA".index(m[1]) if m[1] else 0) + int(m[2] or 0)
+
 def ranks_of(char):
-    """The better of the character's and the class's rank for each weapon type."""
+    """Ranks as the game works them out: the class decides which types can be used at all,
+    and the character's own experience is added to the class's."""
     base = class_stats.get(char.get("Class"), {})
-    return {t: max(rank_level(char.get(t + "Rank")), rank_level(base.get(t + "Rank"))) for t in WEAPONS}
+    have = {}
+    for t in WEAPONS:
+        start = rank_points(base.get(t + "Rank"))
+        total = start + rank_points(char.get(t + "Rank")) if start else 0
+        have[t] = min(5, (total + 49) // 50)
+    return have
 
 def can_use(item, have):
     info_ = item_info.get(item, {})
@@ -1559,7 +1720,49 @@ def match_item(item, have):
             return max(fits, key=lambda n: rank_level(item_info[n]["WeaponRank"]))
     return ""
 
+def equips(item, have):
+    """Is this a weapon or staff that the unit can hold ready?"""
+    info_ = item_info.get(item, {})
+    kinds = (info_.get("Type", "")[4:], info_.get("AlternateType", "")[4:])
+    return can_use(item, have) and any(have.get(k) for k in kinds)
+
+def starting_items(item, have):
+    """Items for a new unit, with a weapon it can use first so that it starts equipped."""
+    chosen = match_item(item, have) if item in item_info else item
+    if equips(chosen, have):
+        return [chosen]
+    weapon = ""
+    for kind in sorted(have, key=have.get, reverse=True):  # its best type, then the basic weapon
+        fits = [n for n, i in item_info.items() if i["Type"] == "Type" + kind and 0 < rank_level(i["WeaponRank"]) <= have[kind]]
+        if fits:
+            weapon = min(fits, key=lambda n: (item_info[n]["Cost"] == "0", rank_level(item_info[n]["WeaponRank"])))
+            break
+    return [v for v in (weapon, chosen) if v]
+
+own_names_file = project / "fe5studio_names.json"
+try:
+    own_names = json.loads(own_names_file.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    own_names = {}
+
+def own_name(label):
+    """The name you gave this event or conversation in the current chapter, or None."""
+    return own_names.get(f"{files[chapter[0]].stem}/{label}")
+
+def keep_own_names():
+    own_names_file.write_text(json.dumps(own_names, indent=1, ensure_ascii=False), encoding="utf-8")
+
+def forget_names(prefix=""):
+    """Drop names whose events were removed, so a later event cannot inherit them."""
+    gone = [k for k in own_names if k.startswith(prefix)]
+    for k in gone:
+        del own_names[k]
+    if gone:
+        keep_own_names()
+
 def title(label, kind):
+    if own_name(label):
+        return f"{kind}: {own_name(label)}"
     return f"{kind}: " + re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", label.strip("_"))
 
 def pretty(line):
@@ -1576,7 +1779,7 @@ def pretty(line):
     if m := re.match(r"\s*DIALOGUE (\w+)", line):
         for key, at in talks.items():
             if words[at].strip() == m[1]:
-                return f'Say: "{first_words(key)[:44]}"'
+                return f"Say: {own_name(m[1])}" if own_name(m[1]) else f'Say: "{first_words(key)[:44]}"'
     return re.sub(r"(?<![\w.])[A-Z]\w*", lambda w: known.get(w[0], w[0]), line.strip())
 
 def target_of(line):
@@ -1618,7 +1821,7 @@ def show_blocks(keep_name=None):
     for name, (a, b) in blocks.items():
         if lines[b].strip().startswith("UNIT") == units:
             titles[title(name, "Units" if units else "Scene")] = name
-    order = sorted(titles, key=lambda t: not units and "Opening" not in t)
+    order = sorted(titles, key=lambda t: not units and "Opening" not in titles[t])
     block_box.config(values=order)
     chosen = next((t for t, n in titles.items() if n == keep_name), order[0] if order else "")
     block_box.set(chosen)
@@ -2137,7 +2340,7 @@ def index_talks():
     talks.clear()
     for i, line in enumerate(words):
         if m := re.match(r"(dialogue\w+)\s*$", line):
-            name = title(m[1].split("Chapter", 1)[-1].lstrip("0123456789xAB"), "Talk")
+            name = title(m[1], "Talk") if own_name(m[1]) else title(m[1].split("Chapter", 1)[-1].lstrip("0123456789xAB"), "Talk")
             talks[name if name not in talks else f"{name} ({m[1]})"] = i
 
 def load_dialogue():
@@ -2338,7 +2541,7 @@ for text, command in (("Copy", copy_lines), ("Paste after", paste_lines), ("Spli
     ttk.Button(select_row, text=text, command=command).pack(side="left", padx=(4, 0))
 
 # ---- Map ----
-import base64, gzip, zlib
+import base64, gzip, heapq, zlib
 import xml.etree.ElementTree as ET
 lorom = off
 
@@ -2370,8 +2573,21 @@ def draw_map(rom, shift, gfx, config, palette_at, map_data):
 
 mpage = ttk.Frame(subtabs, padding=6)
 subtabs.add(mpage, text="Map")
-tool = ttk.Frame(mpage, padding=(8, 0))
-tool.pack(side="right", fill="y")
+tool_holder = ttk.Frame(mpage)  # the side menu scrolls when the window is too short for it
+tool_holder.pack(side="right", fill="y")
+tool_view = tk.Canvas(tool_holder, highlightthickness=0, width=240)
+scrolled(tool_view)
+tool = ttk.Frame(tool_view, padding=(8, 0))
+tool_view.create_window(0, 0, window=tool, anchor="nw")
+tool.bind("<Configure>", lambda e: tool_view.config(scrollregion=(0, 0, e.width, e.height), width=e.width))
+
+def wheel_tool(event):
+    if tool.winfo_height() > tool_view.winfo_height():
+        tool_view.yview_scroll(-1 if event.num == 4 or event.delta > 0 else 1, "units")
+
+tool_view.config(yscrollincrement=30)
+tool_holder.bind("<Enter>", lambda e: [root.bind_all(k, wheel_tool) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
+tool_holder.bind("<Leave>", lambda e: [root.unbind_all(k) for k in ("<MouseWheel>", "<Button-4>", "<Button-5>")])
 mframe = ttk.Frame(mpage)
 mframe.pack(side="left", fill="both", expand=True)
 canvas = tk.Canvas(mframe, highlightthickness=0)
@@ -2419,7 +2635,7 @@ def draw_chapter_map():
         return
     photo, w, h = drawn[n]
     canvas.config(bg=steps.cget("bg"))
-    canvas.create_image(0, 0, image=photo, anchor="nw")
+    canvas.create_image(0, 0, image=photo, anchor="nw", tags="map")
     show_size()
     canvas.config(scrollregion=(0, 0, w * 32, h * 32))
     draw_units()
@@ -2501,12 +2717,15 @@ def describe_ai(pair):
         "\n" + MOVE_HELP[move_name] if move_name in MOVE_HELP else "")
 
 def ai_kind(pair):
-    """Which map icon: "shield" never moves, "charge" pursues from anywhere, "boot" can move."""
+    """Which map icon: "leaf" never moves or attacks, "shield" never moves, "charge" pursues from
+    anywhere. The rest can move: "yellow" and "orange" boots for those two presets, else white."""
     action, move = pair
     # actions 00, 04, 05 and the like pick a target first, so they can step out to attack
     if move in (0x03, 0x07) and action in (0x01, 0x02, 0x03, 0x0C, 0x0D, 0x13):
-        return "shield"
-    return "charge" if move == 0x00 else "boot"
+        return "leaf" if action in (0x02, 0x03) else "shield"
+    if move == 0x00:
+        return "charge"
+    return {BEHAVIORS["Move when it can attack"][0]: "yellow", BEHAVIORS["Wait, then charge"][0]: "orange"}.get(pair, "boot")
 
 ICON_ART = {  # 14 x 14, drawn inside a black border to match the gate and house markers
     "shield": ("#93c5fd", [
@@ -2555,6 +2774,25 @@ ICON_ART = {  # 14 x 14, drawn inside a black border to match the gate and house
         ".########.....",
         ".............."]),
 }
+ICON_ART.update({
+    "yellow": ("#facc15", ICON_ART["boot"][1]),
+    "orange": ("#fb923c", ICON_ART["boot"][1]),
+    "leaf": ("#4ade80", [
+        "..............",
+        "..........###.",
+        "......#######.",
+        "....#########.",
+        "...######.###.",
+        "..######.####.",
+        "..#####.#####.",
+        "..####.######.",
+        "..###.######..",
+        "..##.######...",
+        "...#.####.....",
+        "..#...........",
+        ".#............",
+        ".............."]),
+})
 icon_cache, ai_marks = {}, {}
 
 def ai_icon(kind):
@@ -2601,6 +2839,10 @@ def draw_units():
                         info.set("Magenta arrow: " + NO_ROUTE)
     canvas.tag_raise("ai")  # keep walk arrows from covering the icons
     draw_features()
+    if "describe_objectives" in globals():
+        win, lose = describe_objectives()
+        win_text.set(win)
+        lose_text.set(lose)
     group_box_.config(values=[""] + list(groups_))
 
 def unit_at(event):
@@ -2683,7 +2925,7 @@ def press(event):
         else:
             leader, level, rest = empty_group_unit(name, side_of, who)
         rest = rest if rest.startswith(",") else " " + rest
-        new = f"UNIT {who}, {side_of}, [{x}, {y}], [{x}, {y}], {leader}, [{match_item(weapon_pick.get(), ranks_of(character(who)))}], {level}{rest}"
+        new = f"UNIT {who}, {side_of}, [{x}, {y}], [{x}, {y}], {leader}, [{', '.join(starting_items(weapon_pick.get(), ranks_of(character(who))))}], {level}{rest}"
         lines.insert(b, "          " + new.rstrip())
         changed()
         if not group_is_loaded(name):
@@ -2754,12 +2996,12 @@ def export_map():
     messagebox.showinfo("Exported", f"Open {stem}.tmx in Tiled, save it, then use Import map.")
 
 def read_tmx(path):
+    """Returns (width, height, tile numbers, chapter stem whose tileset the map uses, or None)."""
     tree_ = ET.parse(path).getroot()
     layers = tree_.findall("layer")
     layer = next((l for l in layers if l.get("name", "").lower() == "main"), layers[0])
     w, h = int(layer.get("width")), int(layer.get("height"))
     node = layer.find("data")
-    first = int(tree_.find("tileset").get("firstgid"))
     if node.get("encoding") == "csv":
         gids = [int(v) for v in node.text.replace("\n", "").split(",") if v.strip()]
     elif node.get("encoding") == "base64":
@@ -2768,12 +3010,60 @@ def read_tmx(path):
         gids = [int.from_bytes(raw[k:k + 4], "little") for k in range(0, len(raw), 4)]
     else:
         raise ValueError("In Tiled, set the tile layer format to CSV.")
-    if len(gids) != w * h or any(not 0 <= g - first < 1024 for g in gids):
-        raise ValueError("Every square needs a tile from this chapter's tileset, with no flipping or rotating.")
-    return w, h, [g - first for g in gids]
+    if len(gids) != w * h:
+        raise ValueError("The tile layer does not match the map size.")
+    if any(g & 0xE0000000 for g in gids):
+        raise ValueError("Some tiles are flipped or rotated. Undo that in Tiled; the game cannot do it per tile.")
+    if 0 in gids:
+        raise ValueError("Some squares are empty. Every square needs a tile.")
+    sets = sorted(tree_.findall("tileset"), key=lambda t: int(t.get("firstgid")))
+    owner = lambda g: [t for t in sets if int(t.get("firstgid")) <= g][-1]
+    used = {id(owner(g)): owner(g) for g in gids}
+    if len(used) > 1:
+        raise ValueError("The map uses more than one tileset. Use tiles from a single tileset.")
+    chosen = next(iter(used.values()))
+    first = int(chosen.get("firstgid"))
+    if any(not 0 <= g - first < 1024 for g in gids):
+        raise ValueError("Every square needs a tile from one of the exported 32 x 32 tile sheets (Export for Tiled).")
+    # the exported sheet is called <Chapter>_tiles.png; that name says which tileset it is
+    hints, parts = [chosen.get("name", ""), chosen.get("source", "")], [chosen]
+    if chosen.get("source"):
+        try:
+            parts.append(ET.parse(Path(path).parent / chosen.get("source")).getroot())
+        except (OSError, ET.ParseError):
+            pass
+    for part in parts:
+        hints.append(part.get("name", ""))
+        image = part.find("image")
+        if image is not None:
+            hints.append(image.get("source", ""))
+    known = {f.stem for f in files}
+    stem = next((m[0] for t in hints if (m := re.search(r"Chapter\d+x?(?!\d)", t)) and m[0] in known), None)
+    return w, h, [g - first for g in gids], stem
 
 def install_map(path):
-    return save_map(*read_tmx(path))
+    """Save the map and, if it was painted with another chapter's tileset, switch this chapter to it.
+    Returns (width, height, note)."""
+    w, h, ids, stem = read_tmx(path)
+    if not stem or stem == files[chapter[0]].stem:
+        return (*save_map(w, h, ids), "")
+    table_, i = chapter_row()
+    other = next((r for r in table_ if r and r[0] == stem + "ChapterData"), None)
+    if other is None:
+        raise ValueError(f"{stem} has no entry in the chapter table.")
+    old = [table_[i][c] for c in TILE_COLUMNS]
+    for c in TILE_COLUMNS:
+        table_[i][c] = other[c]
+    write_chapter_table(table_)
+    try:
+        size = save_map(w, h, ids)
+    except Exception:
+        table_, i = chapter_row()  # put the old tileset back
+        for c, v in zip(TILE_COLUMNS, old):
+            table_[i][c] = v
+        write_chapter_table(table_)
+        raise
+    return (*size, f"\nThis chapter now uses the tileset from {stem}.")
 
 def current_ids():
     table_, i = chapter_row()
@@ -2971,19 +3261,30 @@ def import_map():
     if not path:
         return
     try:
-        w, h = install_map(path)
+        w, h, note = install_map(path)
     except Exception as error:
         messagebox.showerror("Map not imported", str(error))
         return
     outside = sum(int(m[5]) >= w or int(m[6]) >= h for l in lines if (m := re.match(UNIT, l.strip())))
     messagebox.showinfo("Imported", f"Map saved. {outside} units are now outside it; move or delete them. "
-                        "Houses, doors and scenes still use the old map's tiles.")
+                        "Houses, doors and scenes still use the old map's tiles." + note)
+
+# the chapter's objectives sit above everything else on this tab
+win_text, lose_text = tk.StringVar(), tk.StringVar()
+goal_box = ttk.LabelFrame(tool, text="Objectives", style="Goal.TLabelframe", padding=8)
+goal_box.pack(fill="x", pady=(0, 10))
+for heading, var, color in (("WIN", win_text, "#22a447"), ("LOSE", lose_text, "#e5484d")):
+    ttk.Label(goal_box, text=heading, foreground=color, font=("", 13, "bold")).pack(anchor="w")
+    ttk.Label(goal_box, textvariable=var, font=("", 12), wraplength=210, justify="left").pack(anchor="w", pady=(0, 6))
+ttk.Button(goal_box, text="Change objectives...", style="Goal.TButton", command=lambda: edit_objectives()).pack(fill="x")
 
 ttk.Label(tool, text="Show / add to group").pack(anchor="w")
 group_box_ = ttk.Combobox(tool, textvariable=group_pick, state="readonly", width=26)
 group_box_.pack()
 group_box_.bind("<<ComboboxSelected>>", lambda e: draw_units(), add="+")
-ttk.Checkbutton(tool, text="Click map to add a unit", variable=placing).pack(anchor="w", pady=(10, 2))
+ai_row = ttk.LabelFrame(tool, text="AI for several units", padding=4)
+ai_row.pack(fill="x", pady=(8, 0))
+ttk.Checkbutton(tool, text="Click map to add a unit", variable=placing).pack(anchor="w", pady=(8, 2))
 ttk.Label(tool, text="Unit type").pack(anchor="w")
 type_box_ = ttk.Combobox(tool, textvariable=type_pick, values=list(TYPES), state="readonly", width=26)
 type_box_.pack()
@@ -3083,7 +3384,7 @@ def create_group(side_, who, at_start):
     name = f"ExtraGroup{n}{stem}"
     rest = u[10] if u[10].startswith(",") else " " + u[10]
     leader = "Leif" if side_ == "Player" else who
-    lines.extend([name, f"          UNIT {who}, {side_}, [5, 5], [5, 5], {leader}, [{match_item('IronSword', ranks_of(character(who)))}], 1{rest}", "          UNIT", ""])
+    lines.extend([name, f"          UNIT {who}, {side_}, [5, 5], [5, 5], {leader}, [{', '.join(starting_items('IronSword', ranks_of(character(who))))}], 1{rest}", "          UNIT", ""])
     dirty["events"] = True
     scan()
     opening = "_OpeningEvent" if "_OpeningEvent" in blocks else None
@@ -3120,6 +3421,8 @@ def delete_group():
         del lines[a - 1:b + 1]
     else:  # the game's own groups must keep their name, so they are emptied
         del lines[a:b]
+    if name.startswith("ExtraGroup"):
+        forget_names(f"{files[chapter[0]].stem}/{name}")
     reference = re.compile(rf"LOAD_?\w*\s+{re.escape(group_label(name))}\b")
     lines[:] = [l for l in lines if not reference.search(l)]
     dirty["events"] = True
@@ -3379,15 +3682,19 @@ def draw_flow():
     for section, entries in flow_rows().items():
         if not entries:
             continue
-        head_ = flow.insert("", "end", text=section, open=section != "Other scenes")
+        head_ = flow.insert("", "end", text=section, open=section != "Other scenes", tags="header")
         for nice, label in entries:
-            node = flow.insert(head_, "end", text=nice, open=True)
+            shown = own_name(label)
+            if shown and (turn := re.match(r"Turn \d+", nice)):
+                shown = f"{turn[0]}: {shown}"
+            node = flow.insert(head_, "end", text=shown or nice, open=True)
             flow_info[node] = ("scene", label)
             if label == current_:
                 flow.selection_set(node)
                 root.after_idle(lambda n_=node: flow.exists(n_) and flow.see(n_))
             for key in scene_talks(label):
-                child = flow.insert(node, "end", text=f"\u25b8 {first_words(key)[:34]}", tags="talk")
+                said = own_name(words[talks[key]].strip()) or first_words(key)[:34]
+                child = flow.insert(node, "end", text=f"\u25b8 {said}", tags="talk")
                 flow_info[child] = ("talk", key)
     flow.tag_configure("talk", foreground="#6cb6ff" if cfg.get("dark", True) else "#0b57d0")
 
@@ -3462,6 +3769,8 @@ def walk_note(changed_lines):
     info.set("Walk-in set. Press Save all, then build.")
 
 def walk_start(event):
+    if ai_painting[0]:
+        return paint_ai(event)
     hide_card()
     hit = unit_at(event)[0]
     held_unit[0] = held_mark[0] = None
@@ -3546,6 +3855,8 @@ def add_event(kind, turn=1, phase="Player", first=None, second=None):
 
 def remove_event(label):
     """Take away whatever starts this event; added events lose their script too."""
+    if label.startswith("PlaceEvent"):
+        forget_names(f"{files[chapter[0]].stem}/{label}")
     for array, name, a, b in reversed(definition_spans()):
         if name == label:
             del lines[a:b + 1]
@@ -4035,7 +4346,36 @@ def edit_feature(kind, label, where=None):
     elif kind in ("house", "chest"):
         edit_place(kind, where)
 
+ai_painting = [False]
+paint_pick = tk.StringVar(value="Charge")
+
+def set_painting(on):
+    ai_painting[0] = on
+    held_unit[0] = held_mark[0] = walking[0] = pending[0] = None
+    hide_card()
+    paint_button.config(text="Done setting AI" if on else "Set AI by clicking")
+    canvas.config(cursor="hand2" if on else "")
+    info.set("Click each unit to give it this AI. Press Done or Esc to stop." if on else "")
+
+def paint_ai(event):
+    hit = unit_at(event)[0]
+    if not hit:
+        return
+    i = hit[0]
+    u = re.match(UNIT, lines[i].strip())
+    name = nicks().get(u[1], u[1])
+    if u[2] == "Player":
+        info.set(f"{name} is a player unit, so it has no AI to set.")
+        return
+    pair = BEHAVIORS[paint_pick.get()][0]
+    if ai_of(lines[i]) != pair:  # an untouched setting keeps its original spelling
+        lines[i] = set_ai(lines[i], pair)
+        changed()
+    info.set(f"{name}: {paint_pick.get()}\nPress Save all to keep it.")
+
 def map_press(event):
+    if ai_painting[0]:
+        return paint_ai(event)
     mark, x, y = mark_at(event)
     photo, w, h = drawn.get(chapter[0], (None, 0, 0))
     if pending[0] and x < w and y < h:
@@ -4267,6 +4607,7 @@ def character_panel(win):
 card = [None, None]  # the hover window and the unit line it describes
 
 def hide_card(_=None):
+    canvas.delete("range")
     if card[0]:
         card[0].destroy()
     card[:] = [None, None]
@@ -4300,6 +4641,81 @@ def build_card(i, stacked):
         ttk.Label(frame, text=f"{stacked - 1} more on this tile (choose a group)").pack(anchor="w", pady=(6, 0))
     return frame
 
+# ---- Movement and attack range of the unit under the pointer ----
+range_cache = {}
+
+def shade(color):
+    """A see-through square; tkinter draws the image's transparency."""
+    if color not in range_cache:
+        img = Image.new("RGBA", (32, 32), color + (150,))
+        img.paste(color + (100,), (1, 1, 31, 31))
+        range_cache[color] = ImageTk.PhotoImage(img)
+    return range_cache[color]
+
+def ranges(i):
+    """(tiles the unit can move over, further tiles its weapons reach)."""
+    u = re.match(UNIT, lines[i].strip())
+    char = character(u[1])
+    base = class_stats[char["Class"]]
+    move = number_of(base.get("MOV", 0))
+    if not char.get("HPOrAutolevel", "").startswith("-"):  # random units may roll +1; show the usual value
+        move += number_of(char.get("MOV", 0))
+    kind = base["MovementTypePointer"].replace("MovementTypeEntry", "")
+    costs = next(r[1:] for r in rows(project / "tables/UNITS/MovementType.csv") if r and r[0] == kind)
+    table_, n = chapter_row()
+    pointer = table_[n][2].strip("$")
+    if ("terrain", pointer) not in range_cache:
+        range_cache["terrain", pointer] = unpack(int(pointer, 16))[8192:]
+    terrain = range_cache["terrain", pointer]
+    w, h, ids = current_ids()
+    others, hostile = set(), set()
+    for j in {v[0] for v in shown_units.values()} - {i}:  # the units drawn on the map
+        o = re.match(UNIT, lines[j].strip())
+        at = int(o[5]), int(o[6])
+        others.add(at)
+        if (o[2] == "Enemy") != (u[2] == "Enemy"):
+            hostile.add(at)
+    start = int(u[5]), int(u[6])
+    best, todo = {start: 0}, [(0, start)]
+    while todo:
+        spent, (x, y) = heapq.heappop(todo)
+        if spent > best[x, y]:
+            continue
+        for at in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if not (0 <= at[0] < w and 0 <= at[1] < h) or at in hostile:
+                continue
+            cost = int(costs[terrain[ids[at[1] * w + at[0]]]])
+            total = spent + cost
+            if cost >= 0 and total <= move and total < best.get(at, move + 1):
+                best[at] = total
+                heapq.heappush(todo, (total, at))
+    have = ranks_of(char)
+    reach = set()
+    for item in (v.strip() for v in u[8].split(",")):
+        data = item_info.get(item, {})
+        if "TraitWeapon" not in data.get("Traits", "") or data.get("Type") == "TypeStaff" or not can_use(item, have):
+            continue
+        low, high = number_of(data.get("MinRange", 0)), number_of(data.get("MaxRange", 0))
+        for dx in range(-high, high + 1):
+            for dy in range(-(high - abs(dx)), high - abs(dx) + 1):
+                if abs(dx) + abs(dy) >= low:
+                    reach.add((dx, dy))
+    attack = {(x + dx, y + dy) for x, y in best if (x, y) not in others for dx, dy in reach
+              if 0 <= x + dx < w and 0 <= y + dy < h}
+    return set(best), attack - set(best)
+
+def draw_ranges(i):
+    canvas.delete("range")
+    try:
+        moves, attack = ranges(i)
+    except Exception as error:
+        info.set(f"Range not shown: {error}")
+        return
+    for tiles, color in ((moves, (40, 110, 255)), (attack, (235, 40, 40))):
+        for x, y in tiles:
+            canvas.create_image(x * 32, y * 32, image=shade(color), anchor="nw", tags="range")
+    canvas.tag_raise("range", "map")  # above the map, under units and markers
+
 def hover(event):
     hit = unit_at(event)[0]
     if not hit:
@@ -4310,6 +4726,7 @@ def hover(event):
         x, y = canvas.canvasx(event.x), canvas.canvasy(event.y)
         stacked = len({shown_units[k][0] for k in canvas.find_overlapping(x, y, x, y) if k in shown_units})
         card[:] = [build_card(hit[0], stacked), hit[0]]
+        draw_ranges(hit[0])
         card[0].update_idletasks()
     # beside the pointer, never under it, and inside the program window
     w, h = card[0].winfo_reqwidth(), card[0].winfo_reqheight()
@@ -4320,6 +4737,8 @@ def hover(event):
 
 def modify_unit(event):
     """Double, middle or Shift+click: a house, shop or chest opens its own window; a unit opens the unit window."""
+    if ai_painting[0]:  # a quick second click must not open the unit window
+        return paint_ai(event)
     held_mark[0] = None
     mark, x, y = mark_at(event)
     if not mark and not unit_at(event)[0]:  # anywhere on the tile counts
@@ -4345,9 +4764,14 @@ MIDDLE, RIGHT = (3, 2) if old_mac else (2, 3)
 canvas.bind(f"<Shift-Button-{RIGHT}>", clear_tile)
 
 def want(action):
+    set_painting(False)
     pending[0] = action
     info.set("Now click the tile.")
 
+ttk.Combobox(ai_row, textvariable=paint_pick, values=list(BEHAVIORS), state="readonly", width=28).pack(fill="x")
+paint_button = ttk.Button(ai_row, text="Set AI by clicking", command=lambda: set_painting(not ai_painting[0]))
+paint_button.pack(fill="x", pady=(3, 0))
+root.bind("<Escape>", lambda e: ai_painting[0] and set_painting(False), add="+")
 ttk.Label(tool, text="G gate  H house  S shop  D door").pack(anchor="w", pady=(8, 2))
 ttk.Button(map_buttons, text="Add house", command=lambda: want(add_house)).grid(row=2, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
 ttk.Button(map_buttons, text="Add shop", command=lambda: want(add_shop)).grid(row=3, column=0, sticky="ew", padx=1, pady=1)
@@ -4357,14 +4781,266 @@ for k, (text, command) in enumerate((("Group walks in from...", lambda: want(gro
     ttk.Button(map_buttons, text=text, command=command).grid(row=4 + k, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
 legend = ttk.Frame(mframe, padding=(0, 4))  # under the map, where it is never cut off
 legend.pack(side="bottom", fill="x", before=canvas)
-for kind, text in (("shield", "Doesn't move"), ("boot", "Can move"), ("charge", "Charges")):
-    ttk.Label(legend, image=ai_icon(kind), text=" " + text, compound="left").pack(side="left", padx=(0, 14))
+for k, (kind, text) in enumerate((("boot", "Move to attack / other"), ("yellow", "Move when it can attack"),
+                                  ("orange", "Wait, then charge"), ("charge", "Charges"),
+                                  ("shield", "Guard: doesn't move"), ("leaf", "Never attacks"))):
+    ttk.Label(legend, image=ai_icon(kind), text=" " + text, compound="left").grid(
+        row=k // 3, column=k % 3, sticky="w", padx=(0, 14), pady=1)
 ttk.Label(tool, text="Ctrl+drag a unit: set where it walks from\n(drag back onto it to cancel)").pack(anchor="w")
 for sequence, handler in (("<Control-Button-1>", walk_start), ("<Button-1>", map_press), ("<B1-Motion>", map_drag), ("<ButtonRelease-1>", map_drop),
                           ("<Double-Button-1>", modify_unit), (f"<Button-{RIGHT}>", map_right),
                           (f"<Button-{MIDDLE}>", modify_unit), ("<Shift-Button-1>", modify_unit),
                           ("<Motion>", hover), ("<Leave>", hide_card)):
     canvas.bind(sequence, handler)
+
+# ---- Objectives ----
+# Win and lose conditions are written as event definitions marked with a comment, so this window can read them
+# back and rewrite them. Counting is by character ID, so a generic enemy type counts as one entry.
+OBJ = "; FE5S-OBJ "
+
+def defeat_label():
+    return f"PlaceEvent{files[chapter[0]].stem}Defeat"
+
+def objective_marks():
+    """(first line, last line, kind, args) of every objective event written by this window."""
+    found, start, mark = [], None, []
+    for i, l in enumerate(lines):
+        if OBJ in l and re.match(r"\s*EVENT\s", l):
+            start, mark = i, l.split(OBJ, 1)[1].split()
+        elif start is not None and l.split(";")[0].strip() == "END_DEFINITION":
+            found.append((start, i, mark[0], mark[1:]))
+            start = None
+    return found
+
+def read_objectives():
+    goals = {"rout": None, "kill": None, "survive": None, "lossunit": [], "lossturns": None}
+    for a, b, kind, args in objective_marks():
+        try:
+            if kind == "rout":
+                goals["rout"] = int(args[0])
+            elif kind == "kill":
+                goals["kill"] = (int(args[0]), args[1].split(","))
+            elif kind == "survive":
+                goals["survive"] = int(args[0])
+            elif kind == "lossunit" and args[0] not in goals["lossunit"]:
+                goals["lossunit"].append(args[0])
+            elif kind == "lossturns":
+                goals["lossturns"] = int(args[0])
+        except (IndexError, ValueError):
+            pass
+    return goals
+
+def gate_span():
+    """(first line, last line) of the seize-the-gate event, or None."""
+    return next(((a, b) for label, a, b, where in definitions_in(lines) if label == "_EndingEvent" and where), None)
+
+def original_gate():
+    text = original_text(files[chapter[0]]).split("\n")
+    return next((text[a:b + 1] for label, a, b, where in definitions_in(text) if label == "_EndingEvent" and where), None)
+
+def roster(side_):
+    """Characters placed on the map on this side, in the order they appear."""
+    out = []
+    for l in lines:
+        u = re.match(UNIT, l.strip())
+        if u and u[2] == side_ and u[1] in chars and u[1] not in out:
+            out.append(u[1])
+    return out
+
+def countable_enemies():
+    """(enemies that can be counted by character ID, enemies that cannot).
+    Units are counted by ID, so an enemy whose ID is also used by a player or NPC unit could never reach zero."""
+    shared = set(roster("Player")) | set(roster("NPC"))
+    enemies = roster("Enemy")
+    return [w for w in enemies if w not in shared], [w for w in enemies if w in shared]
+
+def sync_rout():
+    """Keep each rout objective's list of enemies in step with the units now on the map."""
+    marks = [m for m in objective_marks() if m[2] == "rout"]
+    if not marks:
+        return
+    fresh, _ = countable_enemies()
+    if not fresh:
+        return
+    for a, b, kind, args in reversed(marks):
+        keep = [l for l in lines[a + 1:b] if "CHECK_NUM_UNITS_LTE" not in l]
+        lines[a + 1:b] = keep + [f"            CHECK_NUM_UNITS_LTE {who}, 0" for who in fresh]
+
+def array_end(name):
+    at = next((i for i, l in enumerate(lines) if l.split(";")[0].strip().startswith(name)), None)
+    if at is None:
+        raise ValueError("This chapter has no " + name.strip("_") + " list, so this objective cannot be added.")
+    return next(i for i in range(at, len(lines)) if lines[i].split(";")[0].strip().startswith("END_DEFINITION_ARRAY"))
+
+def objective_event(target, tag, conditions):
+    return ([f"          EVENT FlagAlwaysZero, {target}  {OBJ}{tag}"] + ["            " + c for c in conditions]
+            + ["          END_DEFINITION"])
+
+def after_turn(n):
+    return [f"CMP_WORD_RANGE wCurrentTurn, {n}, $FFFF"] if n > 1 else []
+
+def apply_objectives(seize, rout, kill, survive, lose_units, lose_turns):
+    """rout: first turn or None. kill: (first turn, [characters]) or None. survive, lose_turns: turns or None."""
+    stem = files[chapter[0]].stem
+    saved, before = lines[:], room_left()
+    try:
+        for a, b, kind, args in reversed(objective_marks()):
+            del lines[a:b + 1]
+        body = body_of(defeat_label())
+        if len(body):
+            del lines[body[0]:body[-1] + 2]
+        gate = gate_span()
+        if seize and not gate:
+            block = cfg.get("gates", {}).get(stem) or original_gate()
+            if not block:
+                raise ValueError("This chapter has no seize point to bring back.")
+            end = location_range(lines)[1]
+            lines[end:end] = block
+        elif gate and not seize:
+            cfg.setdefault("gates", {})[stem] = lines[gate[0]:gate[1] + 1]
+            del lines[gate[0]:gate[1] + 1]
+        adds = {"_TurnEventDefinitions": [], "_AfterActionEventDefinitions": []}
+        counted, skipped = countable_enemies()
+        if rout is not None:
+            if not counted:
+                raise ValueError("Rout needs at least one enemy that no player or NPC unit shares an ID with.")
+            conditions = after_turn(rout) + [f"CHECK_NUM_UNITS_LTE {who}, 0" for who in counted]
+            adds["_AfterActionEventDefinitions"] += objective_event("_EndingEvent", f"rout {rout}", conditions)
+            # a last enemy lost in the enemy phase is only noticed after the next player action, so also check when the player phase starts
+            adds["_TurnEventDefinitions"] += objective_event("_EndingEvent", f"rout {rout}", conditions + ["CMP_WORD wCurrentPhase, Player"])
+        if kill:
+            conditions = after_turn(kill[0]) + [f"CHECK_NUM_UNITS_LTE {who}, 0" for who in kill[1]]
+            tag = f"kill {kill[0]} {','.join(kill[1])}"
+            adds["_AfterActionEventDefinitions"] += objective_event("_EndingEvent", tag, conditions)
+            adds["_TurnEventDefinitions"] += objective_event("_EndingEvent", tag, conditions + ["CMP_WORD wCurrentPhase, Player"])
+        if survive:
+            adds["_TurnEventDefinitions"] += objective_event("_EndingEvent", f"survive {survive}", [
+                f"CMP_WORD_RANGE wCurrentTurn, {survive + 1}, $FFFF", "CMP_WORD wCurrentPhase, Player"])
+        for who in lose_units:
+            adds["_AfterActionEventDefinitions"] += objective_event(defeat_label(), f"lossunit {who}", [f"CHECK_NUM_UNITS_LTE {who}, 0"])
+            adds["_TurnEventDefinitions"] += objective_event(defeat_label(), f"lossunit {who}", [f"CHECK_NUM_UNITS_LTE {who}, 0"])
+        if lose_turns:
+            adds["_TurnEventDefinitions"] += objective_event(defeat_label(), f"lossturns {lose_turns}", [
+                f"CMP_WORD_RANGE wCurrentTurn, {lose_turns + 1}, $FFFF", "CMP_WORD wCurrentPhase, Player"])
+        for name in sorted((n for n in adds if adds[n]), key=array_end, reverse=True):
+            end = array_end(name)
+            lines[end:end] = adds[name]
+        if lose_units or lose_turns:
+            lines.extend([f"{defeat_label()}  {OBJ}script", "          PLAY_SOUND_FORCED $00E0", "          PAUSE_SKIPPABLE 32",
+                          "          YIELD", "          macroASMCGameOver", "        END1", ""])
+        if room_left() < 0 and room_left() < before:
+            raise ValueError("The original chapters have no room for that many objective steps. Choose fewer units.")
+    except Exception:
+        lines[:] = saved
+        raise
+    CONFIG.write_text(json.dumps(cfg))
+    dirty["events"] = True
+    save_events()
+    draw_units()
+    return skipped if rout is not None else []
+
+def describe_objectives():
+    goals, known = read_objectives(), nicks()
+    names_ = lambda ids: ", ".join(known.get(i, i) for i in ids)
+    win = (["seize the gate"] if gate_span() else [])
+    if goals["rout"] is not None:
+        win.append("rout the enemy" + (f" (from turn {goals['rout']})" if goals["rout"] > 1 else ""))
+    if goals["kill"]:
+        win.append("defeat " + names_(goals["kill"][1]))
+    if goals["survive"]:
+        win.append(f"survive {goals['survive']} turns")
+    # the game itself always ends when the lord, Leif, dies
+    lose = ["Lord dies"] + [known.get(i, i) + " dies" for i in goals["lossunit"] if i != "Leif"]
+    if files[chapter[0]].stem == "Chapter23":  # the game also ends if Ced falls here
+        lose.insert(1, "Ced dies")
+    if goals["lossturns"]:
+        lose.append(f"more than {goals['lossturns']} turns")
+    return "\nor ".join(win) or "none set", "\nor ".join(lose)
+
+def edit_objectives():
+    if chapter[0] is None:
+        return
+    known = nicks()
+    goals, gate = read_objectives(), gate_span()
+    can_seize = bool(gate or cfg.get("gates", {}).get(files[chapter[0]].stem) or original_gate())
+    win = window("Objectives")
+    form = ttk.Frame(win, padding=10)
+    form.pack()
+    seize = tk.BooleanVar(win, value=bool(gate))
+    rout, rout_turn = tk.BooleanVar(win, value=goals["rout"] is not None), tk.StringVar(win, value=str(goals["rout"] or 1))
+    kill, kill_turn = tk.BooleanVar(win, value=bool(goals["kill"])), tk.StringVar(win, value=str(goals["kill"][0] if goals["kill"] else 1))
+    survive, survive_turns = tk.BooleanVar(win, value=bool(goals["survive"])), tk.StringVar(win, value=str(goals["survive"] or 10))
+    limit, limit_turns = tk.BooleanVar(win, value=bool(goals["lossturns"])), tk.StringVar(win, value=str(goals["lossturns"] or 20))
+    enemies, players = roster("Enemy"), roster("Player") + [p for p in roster("NPC") if p not in roster("Player")]
+
+    def picker(parent, ids, chosen):
+        box = tk.Listbox(parent, selectmode="multiple", exportselection=False, height=6, width=30,
+                         bg=steps.cget("bg"), fg=steps.cget("fg"), selectbackground="#4a6fa5")
+        box.insert("end", *[known.get(i, i) for i in ids])
+        for k, i in enumerate(ids):
+            if i in chosen:
+                box.selection_set(k)
+        return box
+
+    ttk.Label(form, text="Victory (any one of these ends the chapter)", font=("", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+    seize_box = ttk.Checkbutton(form, text="Seize the gate", variable=seize, state="normal" if can_seize else "disabled")
+    seize_box.grid(row=1, column=0, columnspan=3, sticky="w")
+    ttk.Checkbutton(form, text="Rout: defeat every enemy", variable=rout).grid(row=2, column=0, sticky="w")
+    ttk.Label(form, text="not before turn").grid(row=2, column=1, sticky="e")
+    ttk.Entry(form, textvariable=rout_turn, width=5).grid(row=2, column=2, sticky="w")
+    ttk.Checkbutton(form, text="Defeat selected enemies (all of them)", variable=kill).grid(row=3, column=0, sticky="w", pady=(6, 0))
+    ttk.Label(form, text="not before turn").grid(row=3, column=1, sticky="e")
+    ttk.Entry(form, textvariable=kill_turn, width=5).grid(row=3, column=2, sticky="w")
+    kill_list = picker(form, enemies, goals["kill"][1] if goals["kill"] else [])
+    kill_list.grid(row=4, column=0, columnspan=3, sticky="we")
+    ttk.Checkbutton(form, text="Survive this many turns", variable=survive).grid(row=5, column=0, sticky="w", pady=(6, 0))
+    ttk.Entry(form, textvariable=survive_turns, width=5).grid(row=5, column=2, sticky="w", pady=(6, 0))
+    ttk.Label(form, text="Defeat (any one of these is a game over)", font=("", 11, "bold")).grid(row=6, column=0, columnspan=3, sticky="w", pady=(12, 0))
+    ttk.Label(form, text="Game over if any selected unit dies or is captured").grid(row=7, column=0, columnspan=3, sticky="w")
+    lose_list = picker(form, players, goals["lossunit"])
+    lose_list.grid(row=8, column=0, columnspan=3, sticky="we")
+    ttk.Checkbutton(form, text="Turn limit", variable=limit).grid(row=9, column=0, sticky="w", pady=(6, 0))
+    ttk.Entry(form, textvariable=limit_turns, width=5).grid(row=9, column=2, sticky="w", pady=(6, 0))
+    ttk.Label(form, wraplength=420, justify="left", padding=(0, 8), text=
+              "Only units placed on the map by this chapter's unit groups are listed. A unit that is not on the map yet counts "
+              "as defeated, so do not pick units that join later. Rout and defeat checks run after each action; use "
+              "'not before turn' if reinforcements arrive later. Escape objectives are not supported yet.").grid(row=10, column=0, columnspan=3)
+
+    def save():
+        try:
+            numbers = {}
+            for key, flag, var, low in (("rout", rout, rout_turn, 1), ("kill", kill, kill_turn, 1),
+                                        ("survive", survive, survive_turns, 1), ("limit", limit, limit_turns, 1)):
+                if flag.get():
+                    if not var.get().isdigit() or not low <= int(var.get()) <= 99:
+                        raise ValueError("Turn numbers must be whole numbers from 1 to 99.")
+                    numbers[key] = int(var.get())
+            picked = [enemies[k] for k in kill_list.curselection()]
+            if kill.get() and not picked:
+                raise ValueError("Select the enemy units to defeat.")
+            if rout.get() and not enemies:
+                raise ValueError("This chapter has no enemy units to rout.")
+            if not (seize.get() or rout.get() or kill.get() or survive.get()) and not messagebox.askyesno(
+                    "No victory", "Nothing here can end the chapter. Save anyway?", parent=win):
+                return
+            skipped = apply_objectives(seize.get(), numbers.get("rout"), (numbers["kill"], picked) if kill.get() else None,
+                             numbers.get("survive"), [players[k] for k in lose_list.curselection()], numbers.get("limit"))
+        except Exception as error:
+            messagebox.showerror("Objectives not saved", str(error), parent=win)
+            return
+        win.destroy()
+        info.set("Objectives saved.")
+        if skipped:
+            messagebox.showinfo("Rout", "These enemies share a character with a player or NPC unit, so the game cannot "
+                                "count them separately and rout ignores them: " + ", ".join(known.get(i, i) for i in skipped))
+
+    row_ = ttk.Frame(win, padding=8)
+    row_.pack()
+    ttk.Button(row_, text="Save", command=save).pack(side="left", padx=4)
+    ttk.Button(row_, text="Cancel", command=win.destroy).pack(side="left", padx=4)
+    win.transient(root)
+    return save
+
 
 # ---- Blank chapter ----
 def original_text(path):
@@ -4378,6 +5054,20 @@ def set_block(text, label, body, end):
     if not count:
         raise ValueError(f"This chapter is laid out differently ({label} was not found), so nothing was changed.")
     return new
+
+def set_script(text, label, body, close):
+    """Replace a whole script, however the original one ended."""
+    lines_ = text.split("\n")
+    start = next((i for i, l in enumerate(lines_) if re.match(rf"\s*{label}\b", l)), None)
+    if start is None:
+        raise ValueError(f"This chapter has no {label} script, so nothing was changed.")
+    z = start + 1
+    while z < len(lines_) and not re.match(r"\s*((_\w+|PlaceEvent\w+|ExtraGroup\w+)\s*(;.*)?$|\.(endsection|send)\b)", lines_[z]):
+        z += 1
+        if re.match(r"\s*END\d\b", lines_[z - 1]):
+            break
+    lines_[start + 1:z] = ["          " + x for x in body] + [f"        {close}"]
+    return "\n".join(lines_)
 
 def blank_chapter(boss, w, h):
     n = chapter[0]
@@ -4415,13 +5105,13 @@ def blank_chapter(boss, w, h):
         "  CMP_WORD wCurrentPhase, Player", "  CMP_WORD aSelectedCharacterBuffer.Character, Leif",
         "END_DEFINITION"], "END_DEFINITION_ARRAY")
     data = f"event{stem}Data."
-    text = set_block(text, "_OpeningEvent", [
+    text = set_script(text, "_OpeningEvent", [
         "SET_CAMERA_POSITION [0, 0]", "HALT_UNTIL_BYTE_SKIPPABLE bBufferINIDISP, INIDISP_Setting(false, 15)", "",
         "SET_MUSIC $39", "YIELD", "", f"macroChapterTitlePopup dialogue{stem}Title", "",
         f"LOAD_GROUP {data}{first['Enemy']}", "WAIT_MOVE", "YIELD", "",
         f"LOAD_GROUP {data}{first['Player']}", "WAIT_MOVE", "YIELD", "",
         "CALL_ASM_LOOP rlASMCSetLordIndefatigable", "", f"DIALOGUE dialogue{stem}Opening1", "YIELD"], "END3")
-    text = set_block(text, "_EndingEvent", [
+    text = set_script(text, "_EndingEvent", [
         "PLAY_SOUND_FORCED $00E0", "PAUSE_SKIPPABLE 16", "YIELD", "", "CALL_ASM_LOOP rlASMCSaveActiveUnitClearHDMA", "",
         "SET_MUSIC $41", "YIELD", "", "CALL_ASM_LOOP rlASMCSaveChapterTurncount", "",
         "STORE_BYTE bBufferINIDISP, INIDISP_Setting(false, 0)", "PLAY_SOUND_FORCED $00E7", "FADE_OUT $01", "YIELD", "",
@@ -4465,6 +5155,7 @@ def blank_chapter(boss, w, h):
     for path, content in ((event_path, text), (talk_path, talk)):
         backup(path)
         path.write_text(content, encoding="utf-8")
+    forget_names(f"{stem}/")
     load_chapter(n)
 
 def start_blank():
@@ -4507,6 +5198,7 @@ def restore_chapter():
     except ValueError:
         pass
     drawn.pop(chapter[0], None)
+    forget_names(f"{files[chapter[0]].stem}/")
     load_chapter(chapter[0])
 
 chapter_buttons = ttk.Frame(area)
@@ -4860,6 +5552,7 @@ def save_events():
         return
     path = files[chapter[0]]
     name = titles.get(block_box.get())
+    sync_rout()
     backup(path)
     main_, added = split_extra(lines)
     path.write_text("\n".join(main_), encoding="utf-8")
@@ -5168,6 +5861,71 @@ def play_chapter():
 
 ttk.Button(chapter_buttons, text="Play this chapter", command=play_chapter).pack(side="left")
 
+# ---- Renaming events and conversations ----
+def rename(label, kind):
+    """kind is "Scene" or "Talk". A blank name brings the original back."""
+    current_name = own_name(label)
+    if not current_name:
+        if kind == "Talk":
+            key = next(k for k, at in talks.items() if words[at].strip() == label)
+            current_name = key.split(": ", 1)[1]
+        else:
+            current_name = title(label, kind).split(": ", 1)[1]
+    new = simpledialog.askstring("Rename", "New name (leave blank for the original):", initialvalue=current_name)
+    if new is None:
+        return
+    new = " ".join(new.split())
+    taken = {own_name(words[at].strip()) or k.split(": ", 1)[1] for k, at in talks.items() if words[at].strip() != label}
+    taken |= {title(n, "Scene").split(": ", 1)[1] for n in blocks if n != label}
+    if new and new.lower() in {t.lower() for t in taken}:
+        messagebox.showerror("Rename", "Something else in this chapter already has that name.")
+        return
+    key = f"{files[chapter[0]].stem}/{label}"
+    if new and new != current_name:
+        own_names[key] = new
+    elif not new:
+        own_names.pop(key, None)
+    keep_own_names()
+    open_talk = words[talks[talk_box.get()]].strip() if talk_box.get() in talks else None
+    index_talks()
+    talk_box.config(values=list(talks))
+    talk_box.set(next((k for k, at in talks.items() if words[at].strip() == open_talk), ""))
+    if subtabs.index("current") in (0, 1):
+        show_blocks(titles.get(block_box.get()))
+        if subtabs.index("current") == 1:
+            draw_flow()
+    group_pick.set("")  # the map's group list holds titles, which just changed
+
+def rename_group():
+    name = titles.get(block_box.get())
+    if name:
+        rename(name, "Units")
+
+def rename_talk():
+    if talk_box.get() in talks:
+        rename(words[talks[talk_box.get()]].strip(), "Talk")
+
+def rename_selected():
+    """The event or conversation picked in the list, else the scene in the dropdown."""
+    picked = flow_info.get(flow.focus()) if flow.selection() and flow.focus() in flow.selection() else None
+    kind, value = picked or ("scene", titles.get(block_box.get()))
+    if kind == "talk":
+        rename(words[talks[value]].strip(), "Talk")
+    elif value:
+        rename(value, "Scene")
+
+def rename_clicked(event):
+    node = flow.identify_row(event.y)
+    if node in flow_info:
+        flow.selection_set(node)
+        flow.focus(node)
+        rename_selected()
+
+ttk.Button(top, text="Rename...", command=rename_talk).pack(side="left")
+ttk.Button(group_bar, text="Rename group...", command=rename_group).pack(side="left", padx=6)
+ttk.Button(event_bar, text="Rename...", command=rename_selected).pack(side="left")
+flow.bind(f"<Button-{RIGHT}>", rename_clicked)
+
 # ---- Toolbar ----
 def run_build():
     sync_speakers()
@@ -5341,12 +6099,16 @@ def blank_talk(text, stem):
         body_lines[i + 1:z] = kept
     return "\n".join(body_lines)
 
-def back_up_everything():
-    folder_ = project / "backups" / time.strftime("before_clean_slate_%Y%m%d_%H%M%S")
+def back_up_everything(why="clean_slate"):
+    folder_ = project / "backups" / time.strftime(f"before_{why}_%Y%m%d_%H%M%S")
     for part in ("events", "text_dialogues", "maps", "custom", "tables/CHAPTERS"):
         if (project / part).exists():
             shutil.copytree(project / part, folder_ / part)
     shutil.copy(project / "buildfile.asm", folder_ / "buildfile.asm")
+    if (project / "tables/DIALOGUE").exists():
+        shutil.copytree(project / "tables/DIALOGUE", folder_ / "tables/DIALOGUE")
+    if own_names_file.exists():
+        shutil.copy(own_names_file, folder_ / own_names_file.name)
     return folder_
 
 def wipe_chapters():
@@ -5400,6 +6162,7 @@ def wipe_chapters():
             old.unlink()
         (extras / "_Installer.asm").write_text("", encoding="utf-8")
     chapter[0] = before
+    forget_names()
     drawn.clear()
     load_chapter(before)
     return saved_at, skipped
@@ -5424,6 +6187,200 @@ def clean_slate():
 ttk.Button(ppage, text="Clean slate...", command=clean_slate).pack(anchor="w", pady=(24, 4))
 ttk.Label(ppage, text="Empties every chapter so you can build your own game.").pack(anchor="w")
 
+# ---- Chapter order ----
+# Slot names (Chapter01, Chapter02x, ...) stay where they are because the game counts by them.
+# What moves is each slot's contents, with the chapter part of every name rewritten to match.
+CHAPTER_TOKEN = re.compile(r"Chapter\d+x?(?!\d)")
+
+def reorder_chapters(order):
+    """order[k] is the index of the chapter that moves into slot k. Returns the backup folder."""
+    moves = {files[src].stem: files[k].stem for k, src in enumerate(order) if src != k}
+    if not moves:
+        return None
+    rename_ = lambda t: CHAPTER_TOKEN.sub(lambda m: moves.get(m[0], m[0]), t)
+    original = lambda p: p.with_name(p.name + ".original")
+    read = lambda p: p.read_text(encoding="utf-8")
+    titles_ = [chapter_title(f) for f in files]
+    out, labels = {}, {}  # path -> text, bytes, table rows, or None to delete
+
+    for old, new in moves.items():
+        for folder_, end, keep_original in (("events", ".event", True), ("text_dialogues", "Dialogue.asm", True),
+                                            ("custom", "Units.asm", False), ("custom", "Talk.asm", False), ("maps", ".bin", False)):
+            source, target = project / folder_ / (old + end), project / folder_ / (new + end)
+            if keep_original and source.exists() != target.exists():
+                raise ValueError(f"{old} and {new} do not have the same kinds of files, so they cannot trade places.")
+            if not source.exists():
+                out[target] = None
+            elif end == ".bin":
+                out[target] = source.read_bytes()
+            else:
+                out[target] = rename_(read(source))
+                if end in ("Dialogue.asm", "Talk.asm"):
+                    for label in re.findall(r"(?m)^(dialogue\w+)", read(source)):
+                        if not label.endswith("Title") and rename_(label) != label:
+                            labels[label] = rename_(label)
+                if keep_original:
+                    out[original(target)] = rename_(original_text(source))
+
+    # chapter tables: every column after the name belongs to the chapter
+    for path in (project / "tables/CHAPTERS").glob("*.csv"):
+        now = rows(path)
+        was = rows(original(path) if original(path).exists() else path)
+        for table_, dest in ((now, path), (was, original(path))):
+            where = {}
+            for i, r in enumerate(table_):
+                if r and (m := CHAPTER_TOKEN.search(r[0])):
+                    where[m[0], r[0][:m.start()] + r[0][m.end():]] = i
+            old_rows = [r[:] for r in table_]
+            for (stem, rest), i in where.items():
+                if stem in moves:
+                    j = where.get((moves[stem], rest))
+                    if j is None:
+                        raise ValueError(f"{path.name} has no matching row for {moves[stem]}.")
+                    table_[j][1:] = [rename_(v) for v in old_rows[i][1:]]
+            out[dest] = table_
+
+    # custom maps live at an address set by their row, so give them new ones
+    chapter_table = project / "tables/CHAPTERS/ChapterDataTable.csv"
+    build_file = project / "buildfile.asm"
+    build_text = read(build_file)
+    block_ = r'\n\n\* = \$\w+\n\.logical \$\w+\n\.binary "maps/(\w+)\.bin"\n\.here'
+    mapped = [moves.get(s, s) for s in re.findall(block_, build_text)]
+    build_text = re.sub(block_, "", build_text).rstrip() + "\n"
+    for stem in mapped:
+        i = next(i for i, r in enumerate(out[chapter_table]) if r and r[0] == stem + "ChapterData")
+        address = (0x34 + i * 0x1000 // 0x8000) << 16 | 0x8000 + i * 0x1000 % 0x8000
+        out[chapter_table][i][4] = f"${address:06X}"
+        build_text += f'\n* = ${0x5A0000 + i * 0x1000:06X}\n.logical ${address:06X}\n.binary "maps/{stem}.bin"\n.here\n'
+
+    # death quotes and other dialogue tables refer to chapters by name
+    for path in list((project / "tables/DIALOGUE").glob("*.csv")) + [project / "custom/DeathQuotes.asm"]:
+        if path.exists() and rename_(read(path)) != read(path):
+            out[path] = rename_(read(path))
+
+    # anything else that points at a conversation that just changed its name
+    word = re.compile(r"\bdialogue\w+")
+    relabel = lambda t: word.sub(lambda m: labels.get(m[0], m[0]), t)
+    out[build_file] = relabel(build_text)
+    for path in project.rglob("*"):
+        if path.suffix in (".asm", ".event", ".inc", ".csv") and path not in out and "backups" not in path.parts:
+            text = path.read_text(encoding="utf-8", errors="surrogateescape")
+            if relabel(text) != text:
+                out[path] = relabel(text)
+
+    # names you typed, such as "Ch1-Opening", follow their chapter and take its new number
+    def renumber(text, old, new):
+        a, b = old[7:].lstrip("0"), new[7:].lstrip("0")
+        return re.sub(rf"(?i)\b(ch(?:apter|p|\.)?[ _-]?)0*{a}(?![0-9a-z])", lambda m: m[1] + b, text)
+    renamed = {}
+    for key, value in own_names.items():
+        stem, label = key.split("/", 1)
+        if stem in moves:
+            key, value = f"{moves[stem]}/{rename_(label)}", renumber(value, stem, moves[stem])
+        renamed[key] = value
+
+    saved_at = back_up_everything("reorder")
+    before = {p: p.read_bytes() if p.exists() else None for p in out}
+    try:
+        for path, content in out.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+                continue
+            if path.suffix != ".original" and path.parent.name not in ("maps", "custom"):
+                backup(path)
+            path.parent.mkdir(exist_ok=True)
+            if isinstance(content, bytes):
+                path.write_bytes(content)
+            elif isinstance(content, list):
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    csv.writer(f).writerows(content)
+            else:
+                path.write_text(content, encoding="utf-8", errors="surrogateescape")
+        # chapter names go with their chapters, wherever the title text is kept
+        for k, src in enumerate(order):
+            pattern = title_pattern(files[k])
+            for d in (project / "text_dialogues").glob("*.asm"):
+                text = read(d)
+                if src != k and pattern.search(text):
+                    before.setdefault(d, d.read_bytes())
+                    backup(d)
+                    safe = titles_[src].replace('"', '""')
+                    d.write_text(pattern.sub(lambda m: m[1] + safe + m[3], text), encoding="utf-8")
+        if (project / "custom/_Installer.asm").exists():
+            write_installer()
+    except Exception:
+        for path, data in before.items():
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
+        raise
+    own_names.clear()
+    own_names.update(renamed)
+    keep_own_names()
+    return saved_at
+
+def order_dialog():
+    if any(dirty.values()):
+        messagebox.showinfo("Chapter order", "Save your chapter changes first (Save all).")
+        return
+    win = window("Chapter order")
+    order = list(range(len(files)))
+    names_ = [chapter_title(f) for f in files]
+    holder_ = ttk.Frame(win, padding=8)
+    holder_.pack(fill="both", expand=True)
+    box = tk.Listbox(holder_, width=60, height=24, exportselection=False, bg=steps.cget("bg"), fg=steps.cget("fg"))
+    scrolled(box)
+
+    def draw(select):
+        top = box.yview()[0]
+        box.delete(0, "end")
+        for k, src in enumerate(order):
+            was = f"   (was {files[src].stem})" if src != k else ""
+            box.insert("end", f"{files[k].stem}:  {names_[src]}{was}")
+        box.yview_moveto(top)
+        box.selection_set(select)
+        box.see(select)
+
+    def move(step):
+        if box.curselection():
+            k = box.curselection()[0]
+            if 0 <= k + step < len(order):
+                order[k], order[k + step] = order[k + step], order[k]
+                draw(k + step)
+
+    def apply():
+        if order == list(range(len(files))):
+            win.destroy()
+            return
+        if not messagebox.askyesno("Chapter order", "Move maps, units, events, dialogue and names to their new "
+                                   "places? A backup is made first.", parent=win):
+            return
+        try:
+            saved_at = reorder_chapters(order)
+        except Exception as error:
+            messagebox.showerror("Not reordered", str(error), parent=win)
+            return
+        win.destroy()
+        drawn.clear()
+        chapter_list.delete(0, "end")
+        for f in files:
+            chapter_list.insert("end", chapter_title(f))
+        chapter_list.selection_set(chapter[0])
+        load_chapter(chapter[0])
+        messagebox.showinfo("Chapter order", f"Done. Backup: {saved_at}\n\nBuild and play each moved chapter to check it.")
+
+    buttons_ = ttk.Frame(win, padding=8)
+    buttons_.pack(fill="x")
+    for text, command in (("Move up", lambda: move(-1)), ("Move down", lambda: move(1)),
+                          ("Apply order", apply), ("Cancel", win.destroy)):
+        ttk.Button(buttons_, text=text, command=command).pack(side="left", padx=(0, 6))
+    draw(chapter[0])
+    win.transient(root)
+    win.grab_set()
+
+ttk.Button(chapter_buttons, text="Chapter order...", command=order_dialog).pack(side="left", padx=6)
+
 def theme():
     dark = cfg.get("dark", True)
     bg, panel, fg = ("#1e1f22", "#2b2d31", "#e6e6e6") if dark else ("#f0f0f0", "#ffffff", "#111111")
@@ -5445,8 +6402,16 @@ def theme():
     for box in lists:
         box.config(bg=panel, fg=fg, selectbackground="#4a6fa5", selectforeground="#ffffff")
     style.configure("Small.TButton", padding=0)
+    style.configure("Goal.TLabelframe", bordercolor="#facc15", borderwidth=2)
+    style.configure("Goal.TLabelframe.Label", font=("", 13, "bold"), foreground=fg)
+    style.configure("Goal.TButton", background="#4a6fa5", foreground="#ffffff", font=("", 11, "bold"), padding=6)
+    style.map("Goal.TButton", background=[("active", "#5b85c0")])
     style.configure("Flow.Treeview", rowheight=22, background=panel, fieldbackground=panel)
+    for box, size in ((tree, 13), (flow, 11)):  # the rows that open and close
+        box.tag_configure("header", font=("", size, "bold"), background="#2f4a73" if dark else "#c9daf5",
+                          foreground="#ffffff" if dark else "#0d2a52")
     entry.config(bg=panel, fg=fg, insertbackground=fg)
+    tool_view.config(bg=bg)
     style.configure("TScrollbar", arrowsize=18, width=18, background="#7a7d85")
 
 def toggle():
