@@ -296,7 +296,7 @@ def hover(event):
     if card[1] != hit[0]:
         hide_card()
         x, y = map_tab.canvas.canvasx(event.x), map_tab.canvas.canvasy(event.y)
-        stacked = len({map_tab.shown_units[k][0] for k in map_tab.canvas.find_overlapping(x, y, x, y) if k in map_tab.shown_units})
+        stacked = len({u[0] for u in map_tab.units_at(int(x), int(y))})
         card[:] = [build_card(hit[0], stacked), hit[0]]
         draw_ranges(hit[0])
         card[0].update_idletasks()

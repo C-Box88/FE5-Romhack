@@ -127,6 +127,67 @@ def small_face(who):
         core.cache[key] = ImageTk.PhotoImage(ImageTk.getimage(core.face(core.pid_of(who))).crop((0, 4, 48, 52)).resize((30, 30)))
     return core.cache[key]
 
+# ---- Map sprites: generic units are drawn as they stand on the map ----
+# File offsets in the unheadered ROM. The idle frames are uncompressed: 16x16 ones are 0x180 bytes
+# apart, 16x24 ones (mounted, numbered from 128) are 0x240 apart.
+SHORT_SPRITES, TALL_SPRITES, SPRITE_COLORS = 0x388000, 0x398000, 0x3A7F80
+SIDE_COLORS = {"Player": 0, "Enemy": 1, "NPC": 2}
+# portraits that stand for a type of person rather than one character
+STOCK_FACE = re.compile(r"(NPC(Man|Woman|Boy|Girl)|(Bow|Axe|Magic|Pegasus|Draco)?[Kk]night|Ballistician|MagicSword|"
+                        r"HighPriest|Priest|Priestess|Archer|Armor|Brigand|Dancer|Fighter|General|Mage|Myrmidon|"
+                        r"Soldier|Thief)\d+Portrait")
+
+def sprite_numbers():
+    """Map each map sprite name to the number the game knows it by."""
+    out = {}
+    for kind, first in (("Normal", 0), ("Tall", 128)):
+        table_ = core.rows(core.project / f"tables/MAP/{kind}MapSpriteIndexes.csv")
+        out.update({r[0]: first + n for n, r in enumerate(r for r in table_[1:] if r and r[0])})
+    return out
+
+def decode_sprite(rom, shift, number, colors_at):
+    """The first standing frame of a map sprite, as a transparent image."""
+    tall = number >= 128
+    at = shift + (TALL_SPRITES + (number - 128) * 0x240 if tall else SHORT_SPRITES + number * 0x180)
+    data = rom[at:at + (192 if tall else 128)]
+    if tall:  # stored as middle, bottom, then top row of tiles
+        data = data[128:] + data[:128]
+    at = shift + SPRITE_COLORS + colors_at * 32
+    words = [int.from_bytes(rom[at + i:at + i + 2], "little") for i in range(0, 32, 2)]
+    colors = [((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3) for w in words]
+    img = Image.new("RGBA", (16, len(data) // 8))
+    for n in range(len(data) // 32):
+        tile = data[n * 32:n * 32 + 32]
+        for y in range(8):
+            for x in range(8):
+                v = sum((tile[p // 2 * 16 + y * 2 + p % 2] >> (7 - x) & 1) << p for p in range(4))
+                if v:
+                    img.putpixel((n % 2 * 8 + x, n // 2 * 8 + y), colors[v] + (255,))
+    return img
+
+def map_sprite(who, side_):
+    """The sprite picture for a unit without a face of its own, or None to show the portrait."""
+    if side_ == "Player" or not STOCK_FACE.fullmatch(core.pid_of(who)):
+        return None
+    try:
+        name = core.chars[who][core.head.index("MapSprite")]
+        key = ("sprite", name, side_)
+        if key not in core.cache:
+            rom, shift, _ = battle_art.rom_data()
+            img = decode_sprite(rom, shift, sprite_numbers()[name], SIDE_COLORS.get(side_, 2))
+            if not img.getbbox():
+                return None
+            core.cache[key] = ImageTk.PhotoImage(img.resize((32, img.height * 2), Image.NEAREST))
+        return core.cache[key]
+    except Exception:
+        return None  # fall back to the portrait
+
+def units_at(x, y):
+    """Units standing on the tile under this canvas point. Tall sprites reaching into it do not count."""
+    hit = [shown_units[k] for k in canvas.find_overlapping(x // 32 * 32 + 1, y // 32 * 32 + 1, x // 32 * 32 + 31,
+                                                           y // 32 * 32 + 31) if k in shown_units]
+    return [u for u in hit if [int(v) // 32 for v in canvas.coords(u[1])[:2]] == [x // 32, y // 32]]
+
 # ---- Unit AI: the first two values of a UNIT line's last bracket ----
 ACTION_NAMES = ("IgnoreNone 100 NoAction NoAttack TargetHighestHP TargetLord Chapter1Guards Dance Chapter3Bishop "
                 "AmaldaGroup 80 50 80SkipMove 50SkipMove Chapter4xAsbel IgnoreLeif Chapter8xThief 11 ForceHeal "
@@ -276,6 +337,8 @@ ICON_ART.update({
 })
 icon_cache, ai_marks = {}, {}
 
+AI_SIZE = 13  # pixels, drawn in the lower right corner of the tile
+
 def ai_icon(kind):
     if kind not in icon_cache:
         color, art = ICON_ART[kind]
@@ -285,7 +348,7 @@ def ai_icon(kind):
             for x, dot in enumerate(row):
                 if dot == "#":
                     img.putpixel((x + 1, y + 1), (0, 0, 0))
-        icon_cache[kind] = ImageTk.PhotoImage(img)
+        icon_cache[kind] = ImageTk.PhotoImage(img.resize((AI_SIZE, AI_SIZE), Image.LANCZOS))
     return icon_cache[kind]
 
 def draw_units():
@@ -305,12 +368,14 @@ def draw_units():
             if u and u[1] in core.chars:
                 x, y = int(u[5]) * 32, int(u[6]) * 32
                 box = canvas.create_rectangle(x, y, x + 32, y + 32, outline=TINT.get(u[2], "white"), width=3, tags="unit")
-                pic = canvas.create_image(x + 1, y + 1, image=small_face(u[1]), anchor="nw", tags="unit")
-                canvas.tag_raise(box)
+                sprite = map_sprite(u[1], u[2])
+                pic = canvas.create_image(x + 1, y + 31, image=sprite or small_face(u[1]), anchor="sw", tags="unit")
+                if not sprite:  # a sprite stays above its frame, so tall ones are not cut across
+                    canvas.tag_raise(box)
                 shown_units[pic] = shown_units[box] = i, box, pic
                 pair = ai_of(chapter_tab.lines[i]) if u[2] != "Player" else None
                 if pair:
-                    ai_marks[pic] = canvas.create_image(x + 16, y + 16, image=ai_icon(ai_kind(pair)),
+                    ai_marks[pic] = canvas.create_image(x + 32 - AI_SIZE, y + 32 - AI_SIZE, image=ai_icon(ai_kind(pair)),
                                                         anchor="nw", tags=("unit", "ai"))
                 if (u[3], u[4]) != (u[5], u[6]):
                     start, end = (int(u[3]), int(u[4])), (int(u[5]), int(u[6]))
@@ -328,8 +393,9 @@ def draw_units():
 
 def unit_at(event):
     x, y = canvas.canvasx(event.x), canvas.canvasy(event.y)
-    hit = [shown_units[k] for k in canvas.find_overlapping(x, y, x, y) if k in shown_units]
-    return (hit[-1] if hit else None), int(x // 32), int(y // 32)
+    x, y = int(x), int(y)
+    hit = units_at(x, y)
+    return (hit[-1] if hit else None), x // 32, y // 32
 
 def changed():
     chapter_tab.dirty["events"] = True
@@ -417,9 +483,9 @@ def drag(event):
         _, box, pic = held_unit[0]
         x, y = int(canvas.canvasx(event.x) // 32) * 32, int(canvas.canvasy(event.y) // 32) * 32
         canvas.coords(box, x, y, x + 32, y + 32)
-        canvas.coords(pic, x + 1, y + 1)
+        canvas.coords(pic, x + 1, y + 31)
         if pic in ai_marks:
-            canvas.coords(ai_marks[pic], x + 16, y + 16)
+            canvas.coords(ai_marks[pic], x + 32 - AI_SIZE, y + 32 - AI_SIZE)
 
 def drop(event):
     if not held_unit[0]:
