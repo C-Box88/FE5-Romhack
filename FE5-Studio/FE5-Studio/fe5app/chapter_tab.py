@@ -4,7 +4,7 @@ from tkinter import ttk
 import json
 import re
 import tkinter as tk
-from . import core, people_tab, stat_totals, naming
+from . import core, people_tab, stat_totals, naming, endings
 from ._later import later
 # defined further on; only used once the program is running
 talk_tab = later("talk_tab")
@@ -189,6 +189,8 @@ def pretty(line):
         return f"{known.get(u[1], u[1])}  |  {u[2]}  |  level {u[9]}  |  tile {u[5]},{u[6]}  |  {u[8] or 'no items'}"
     if line.strip() == "UNIT":
         return ""
+    if shown := endings.plain(line):
+        return shown
     m = re.match(r"\s*(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", line)
     if m:
         kind = "Music" if m[1] == "SET_MUSIC" else "Sound"
@@ -224,9 +226,10 @@ def refresh(select=None):
 def scan():
     blocks.clear()
     start = None
+    targets = endings.jump_targets(lines)
     for i, line in enumerate(lines):
         m = re.match(r"\s*(_\w+|ExtraGroup\w+|PlaceEvent\w+)\s*(;.*)?$", line)
-        if m:
+        if m and not (start and m[1] in targets):
             start, label = i + 1, m[1]
         elif start and re.match(r"\s*(END\d\b|UNIT\s*(;.*)?$)", line):
             blocks[label] = [start, i]

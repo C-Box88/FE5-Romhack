@@ -6,7 +6,7 @@ import json
 import re
 import textwrap
 import tkinter as tk
-from . import core, people_tab, naming, chapter_tab, talk_tab, map_tab, added_content, unit_info, objective_tab
+from . import core, people_tab, naming, chapter_tab, talk_tab, map_tab, added_content, unit_info, objective_tab, endings
 
 def index():
     return chapter_tab.steps.curselection()[0] if chapter_tab.steps.curselection() else None
@@ -238,6 +238,8 @@ def change(action):
         if in_group and (not picked or not re.match(chapter_tab.UNIT, chapter_tab.lines[at].strip())):
             messagebox.showinfo("Add unit", "Select a unit first; the new one starts as its copy.")
             return
+        if not in_group:  # never after the chapter has ended
+            at = endings.safe_spot(at + 1) - 1
         chapter_tab.lines.insert(at + 1, chapter_tab.lines[at] if in_group else "          PAUSE_SKIPPABLE 32")
         picked = [at + 1 - a]
     elif not picked:
@@ -259,8 +261,11 @@ def change(action):
 def problem_with(new):
     """Why these lines cannot go in the current block, or None."""
     in_group = chapter_tab.lines[chapter_tab.span[1]].strip().startswith("UNIT")
+    targets = endings.jump_targets(chapter_tab.lines + new)
     for x in new:
         t = x.split(";")[0].strip()
+        if t in targets and not in_group:
+            continue
         if re.match(r"(END\d|END_DEFINITION\w*|UNIT$)\b", t) or re.match(r"(_\w+|ExtraGroup\w+|PlaceEvent\w+)$", t):
             return f"'{t}' marks the start or end of a block, so it cannot be typed here."
         if in_group and t and not re.match(chapter_tab.UNIT, t):

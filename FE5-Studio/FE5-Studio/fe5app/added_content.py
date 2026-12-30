@@ -3,7 +3,7 @@ from tkinter import messagebox
 from tkinter import ttk
 import re
 import tkinter as tk
-from . import core, people_tab, naming, chapter_tab, talk_tab
+from . import core, people_tab, naming, chapter_tab, talk_tab, endings
 from ._later import later
 # defined further on; only used once the program is running
 unit_info = later("unit_info")
@@ -64,7 +64,8 @@ def scene_names():
     return {chapter_tab.title(n, "Scene"): n for n, (a, b) in chapter_tab.blocks.items() if not chapter_tab.lines[b].strip().startswith("UNIT")}
 
 def add_to_scene(scene, commands):
-    end = chapter_tab.blocks[scene][1]
+    chapter_tab.span[:] = chapter_tab.blocks[scene]
+    end = endings.safe_spot(chapter_tab.span[1])
     chapter_tab.lines[end:end] = ["          " + c for c in commands]
     chapter_tab.dirty["events"] = True
     step_editor.save_events()
@@ -191,19 +192,22 @@ COMMANDS = {
     "Fade out": ("Screen fades to black.", [], ["FADE_OUT $02", "YIELD"]),
     "Fade in": ("Screen fades back.", [], ["FADE_IN 2", "YIELD"]),
     "Unit gives chase": ("A unit starts pursuing.", [("who", people)], ["macroSetCharacterAI {who}, [ActionAI_IgnoreNone, $00, MovementAI_Pursue, $00]"]),
+    endings.SCENE: ("A conversation over a background picture, for endings.", [], []),
 }
 
 def insert_command(name, position):
     help_, fields_, template = COMMANDS[name]
     if not chapter_tab.span[1]:
         return
+    if name == endings.SCENE:
+        return endings.scene_dialog(position)
 
     def put(values):
         new = [t.format(**values) for t in template]
         if room_left() < 4 * len(new):
             messagebox.showerror("No room", "The original chapters have no room for more steps. Delete some first.")
             return
-        at = chapter_tab.span[0] + min(position, chapter_tab.span[1] - chapter_tab.span[0])
+        at = endings.safe_spot(chapter_tab.span[0] + min(position, chapter_tab.span[1] - chapter_tab.span[0]))
         chapter_tab.lines[at:at] = ["          " + t for t in new]
         chapter_tab.dirty["events"] = True
         step_editor.save_events()

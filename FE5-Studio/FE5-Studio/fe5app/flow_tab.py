@@ -78,7 +78,7 @@ def flow_rows():
         if name in listed or chapter_tab.lines[b].strip().startswith("UNIT") or not places.body_of(name):
             continue
         world = any("WMDialogue" in chapter_tab.lines[i] for i in places.body_of(name))
-        sections["Before the map" if world else "Other scenes"].append(
+        sections["Before the map" if world else "Ending" if "Ending" in name else "Other scenes"].append(
             ("World map story" if world else re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name.strip("_")), name))
     return sections
 
