@@ -7,7 +7,7 @@ import csv
 import heapq
 import re
 import tkinter as tk
-from . import core, people_tab, stat_totals, naming, chapter_tab, map_tab, flow_tab, places
+from . import core, people_tab, stat_totals, naming, chapter_tab, map_tab, flow_tab, places, escape
 
 # ---- Character details (hover card and the middle-click window) ----
 STATS = ("HP", "STR", "MAG", "SKL", "SPD", "DEF", "CON", "LUK", "MOV")
@@ -344,10 +344,11 @@ ttk.Combobox(map_tab.ai_row, textvariable=places.paint_pick, values=list(map_tab
 paint_button = ttk.Button(map_tab.ai_row, text="Set AI by clicking", command=lambda: places.set_painting(not places.ai_painting[0]))
 paint_button.pack(fill="x", pady=(3, 0))
 core.root.bind("<Escape>", lambda e: places.ai_painting[0] and places.set_painting(False), add="+")
-ttk.Label(map_tab.tool, text="G gate  H house  S shop  D door").pack(anchor="w", pady=(8, 2))
+ttk.Label(map_tab.tool, text="G gate  H house  S shop  D door  E escape").pack(anchor="w", pady=(8, 2))
 ttk.Button(map_tab.map_buttons, text="Add house", command=lambda: want(places.add_house)).grid(row=2, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
 ttk.Button(map_tab.map_buttons, text="Add shop", command=lambda: want(places.add_shop)).grid(row=3, column=0, sticky="ew", padx=1, pady=1)
 ttk.Button(map_tab.map_buttons, text="Add chest", command=lambda: want(places.add_chest)).grid(row=3, column=1, sticky="ew", padx=1, pady=1)
+ttk.Button(map_tab.map_buttons, text="Add escape tile", command=lambda: want(lambda x, y: escape.add(x, y))).grid(row=7, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
 for k, (text, command) in enumerate((("Group walks in from...", lambda: want(flow_tab.group_walk)), ("Stop group walking", flow_tab.stop_walks),
                                      ("Preview walk-ins", flow_tab.preview_walks))):
     ttk.Button(map_tab.map_buttons, text=text, command=command).grid(row=4 + k, column=0, columnspan=2, sticky="ew", padx=1, pady=1)

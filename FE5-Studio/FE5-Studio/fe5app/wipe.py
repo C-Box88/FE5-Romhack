@@ -159,6 +159,7 @@ def wipe_chapters():
                 raise ValueError("no map entry")
             for column in map_tab.TILE_COLUMNS:
                 table_[i][column] = first[column]
+            table_[i][table_[0].index("ObjectiveMarkers")] = "None"  # escape arrows
             map_tab.write_chapter_table(table_)
             map_tab.save_map(20, 16, tiles)
             people_tab.backup(path)
@@ -175,6 +176,7 @@ def wipe_chapters():
         except Exception as error:
             skipped.append(f"{stem} ({error})")
     extras = core.project / "custom"
+    (extras / "Escapes.asm").unlink(missing_ok=True)
     if extras.exists():
         for old in extras.glob("Chapter*.asm"):
             old.unlink()

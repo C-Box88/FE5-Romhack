@@ -8,11 +8,12 @@ from ._later import later
 # defined further on; only used once the program is running
 unit_info = later("unit_info")
 chapter_setup = later("chapter_setup")
+escape = later("escape")
 step_editor = later("step_editor")
 
 # ---- Gate, houses, shops and doors ----
 XY = r"\[(\d+), (\d+)\]"
-BADGE = {"chest": ("C", "#a3e635"), "gate": ("G", "#facc15"), "house": ("H", "#fb923c"), "shop": ("S", "#22d3ee"), "door": ("D", "#c084fc")}
+BADGE = {"chest": ("C", "#a3e635"), "gate": ("G", "#facc15"), "house": ("H", "#fb923c"), "shop": ("S", "#22d3ee"), "door": ("D", "#c084fc"), "escape": ("E", "#f87171")}
 feature_marks, held_mark, pending = {}, [None], [None]
 
 # ---- Adding and removing events ----
@@ -184,6 +185,8 @@ def features():
             found[("chest", (int(x_[1]), int(y_[1])))] = ""
     for _, name, _, where in chest_data():
         found[("chest", where)] = name
+    for where in escape.tiles() if escape.is_on() else []:  # other arrows only point at a gate or exit
+        found[("escape", where)] = ""
     return [(kind, where, label) for (kind, where), label in found.items()]
 
 def draw_features():
@@ -222,6 +225,8 @@ def original_tile(kind):
 
 def terrain_missing(kind, where):
     """The tile to paint if this spot lacks the terrain the game needs, else None."""
+    if kind == "escape":  # any tile the lord can stand on
+        return None
     wanted_tile = original_tile(kind)
     if wanted_tile is None:
         return None
@@ -246,6 +251,8 @@ def move_feature(kind, old, new):
     if any(where == new for _, where, _ in features()):
         messagebox.showinfo("Move", "Something is already on that tile.")
         return
+    if kind == "escape":
+        return escape.move(old, new)
     if kind == "chest":
         rules, _ = read_rules(kind, old)
         write_rules(kind, old, [])
@@ -571,7 +578,8 @@ def map_press(event):
         held_mark[0] = mark
         tile = terrain_missing(mark[0], mark[1])
         map_tab.info.set(tile_help(mark[0], tile) if tile is not None else
-                 {"gate": "Gate (seize point)", "house": "House", "shop": "Shop", "door": "Door", "chest": "Chest"}[mark[0]])
+                 {"gate": "Gate (seize point)", "house": "House", "shop": "Shop", "door": "Door", "chest": "Chest",
+                  "escape": "Escape tile. Drag to move, right-click to remove."}[mark[0]])
     else:
         map_tab.press(event)
 
@@ -614,9 +622,11 @@ def map_right(event):
     if not mark:
         return map_tab.remove(event)
     kind, where, label = mark
-    if kind not in ("house", "shop", "chest"):
+    if kind not in ("house", "shop", "chest", "escape"):
         messagebox.showinfo("Remove", "This can be moved, but not removed.")
     elif messagebox.askyesno("Remove", f"Remove this {kind}?"):
+        if kind == "escape":
+            return escape.remove(where)
         if kind in ("house", "chest"):
             write_rules(kind, where, [])
         else:

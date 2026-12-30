@@ -5,6 +5,9 @@ import re
 import shutil
 import tkinter as tk
 from . import core, people_tab, naming, grouping, chapter_tab, talk_tab, map_tab, added_content, unit_info
+from ._later import later
+# defined further on; only used once the program is running
+escape = later("escape")
 
 # ---- Blank chapter ----
 def original_text(path):
@@ -113,6 +116,7 @@ def blank_chapter(boss, w, h):
         table_[i][column] = old[column]
     map_tab.write_chapter_table(table_)
     map_tab.save_map(w, h, tiles)
+    escape.write_markers([])  # the old arrows belong to the old map
     for kind in ("Units", "Talk"):
         if added_content.extra_file(kind).exists():
             added_content.write_extra(kind, [])
@@ -161,6 +165,7 @@ def restore_chapter():
         map_tab.restore_map()
     except ValueError:
         pass
+    escape.restore_markers()
     map_tab.drawn.pop(chapter_tab.chapter[0], None)
     chapter_tab.forget_names(f"{chapter_tab.files[chapter_tab.chapter[0]].stem}/")
     chapter_tab.load_chapter(chapter_tab.chapter[0])

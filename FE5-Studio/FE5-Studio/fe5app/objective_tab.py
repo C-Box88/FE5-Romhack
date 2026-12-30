@@ -8,6 +8,8 @@ from . import core, naming, chapter_tab, map_tab, added_content, places
 from ._later import later
 # defined further on; only used once the program is running
 chapter_setup = later("chapter_setup")
+escape = later("escape")
+unit_info = later("unit_info")
 step_editor = later("step_editor")
 
 # ---- Objectives ----
@@ -96,8 +98,9 @@ def objective_event(target, tag, conditions):
 def after_turn(n):
     return [f"CMP_WORD_RANGE wCurrentTurn, {n}, $FFFF"] if n > 1 else []
 
-def apply_objectives(seize, rout, kill, survive, lose_units, lose_turns):
-    """rout: first turn or None. kill: (first turn, [characters]) or None. survive, lose_turns: turns or None."""
+def apply_objectives(seize, rout, kill, survive, lose_units, lose_turns, leave=None):
+    """rout: first turn or None. kill: (first turn, [characters]) or None. survive, lose_turns: turns or None.
+    leave: True or False to turn escape on or off, None to leave it alone."""
     stem = chapter_tab.files[chapter_tab.chapter[0]].stem
     saved, before = chapter_tab.lines[:], added_content.room_left()
     try:
@@ -116,6 +119,12 @@ def apply_objectives(seize, rout, kill, survive, lose_units, lose_turns):
         elif gate and not seize:
             core.cfg.setdefault("gates", {})[stem] = chapter_tab.lines[gate[0]:gate[1] + 1]
             del chapter_tab.lines[gate[0]:gate[1] + 1]
+        if leave:
+            escape.turn_on(capture=not seize)
+        elif leave is False:
+            escape.turn_off()
+        elif escape.is_on():  # nobody is "left behind" when the gate can also be seized
+            escape.set_capture(not seize)
         adds = {"_TurnEventDefinitions": [], "_AfterActionEventDefinitions": []}
         counted, skipped = countable_enemies()
         if rout is not None:
@@ -153,6 +162,8 @@ def apply_objectives(seize, rout, kill, survive, lose_units, lose_turns):
     core.CONFIG.write_text(json.dumps(core.cfg))
     chapter_tab.dirty["events"] = True
     step_editor.save_events()
+    if leave is False:
+        escape.write_markers([])
     map_tab.draw_units()
     return skipped if rout is not None else []
 
@@ -160,6 +171,8 @@ def describe_objectives():
     goals, known = read_objectives(), naming.nicks()
     names_ = lambda ids: ", ".join(known.get(i, i) for i in ids)
     win = (["seize the gate"] if gate_span() else [])
+    if escape.is_on():
+        win.append("escape with Leif")
     if goals["rout"] is not None:
         win.append("rout the enemy" + (f" (from turn {goals['rout']})" if goals["rout"] > 1 else ""))
     if goals["kill"]:
@@ -188,6 +201,7 @@ def edit_objectives():
     kill, kill_turn = tk.BooleanVar(win, value=bool(goals["kill"])), tk.StringVar(win, value=str(goals["kill"][0] if goals["kill"] else 1))
     survive, survive_turns = tk.BooleanVar(win, value=bool(goals["survive"])), tk.StringVar(win, value=str(goals["survive"] or 10))
     limit, limit_turns = tk.BooleanVar(win, value=bool(goals["lossturns"])), tk.StringVar(win, value=str(goals["lossturns"] or 20))
+    leave = tk.BooleanVar(win, value=escape.is_on())
     enemies, players = roster("Enemy"), roster("Player") + [p for p in roster("NPC") if p not in roster("Player")]
 
     def picker(parent, ids, chosen):
@@ -201,7 +215,8 @@ def edit_objectives():
 
     ttk.Label(form, text="Victory (any one of these ends the chapter)", font=("", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
     seize_box = ttk.Checkbutton(form, text="Seize the gate", variable=seize, state="normal" if can_seize else "disabled")
-    seize_box.grid(row=1, column=0, columnspan=3, sticky="w")
+    seize_box.grid(row=1, column=0, sticky="w")
+    ttk.Checkbutton(form, text="Escape", variable=leave).grid(row=1, column=1, columnspan=2, sticky="w")
     ttk.Checkbutton(form, text="Rout: defeat every enemy", variable=rout).grid(row=2, column=0, sticky="w")
     ttk.Label(form, text="not before turn").grid(row=2, column=1, sticky="e")
     ttk.Entry(form, textvariable=rout_turn, width=5).grid(row=2, column=2, sticky="w")
@@ -221,7 +236,7 @@ def edit_objectives():
     ttk.Label(form, wraplength=420, justify="left", padding=(0, 8), text=
               "Only units placed on the map by this chapter's unit groups are listed. A unit that is not on the map yet counts "
               "as defeated, so do not pick units that join later. Rout and defeat checks run after each action; use "
-              "'not before turn' if reinforcements arrive later. Escape objectives are not supported yet.").grid(row=10, column=0, columnspan=3)
+              "'not before turn' if reinforcements arrive later. For escape, the chapter ends when Leif leaves from an E tile on the map.").grid(row=10, column=0, columnspan=3)
 
     def save():
         try:
@@ -237,16 +252,21 @@ def edit_objectives():
                 raise ValueError("Select the enemy units to defeat.")
             if rout.get() and not enemies:
                 raise ValueError("This chapter has no enemy units to rout.")
-            if not (seize.get() or rout.get() or kill.get() or survive.get()) and not messagebox.askyesno(
+            if not (seize.get() or rout.get() or kill.get() or survive.get() or leave.get()) and not messagebox.askyesno(
                     "No victory", "Nothing here can end the chapter. Save anyway?", parent=win):
                 return
+            place_first = leave.get() and not (escape.is_on() and escape.tiles())  # events come with the first tile
             skipped = apply_objectives(seize.get(), numbers.get("rout"), (numbers["kill"], picked) if kill.get() else None,
-                             numbers.get("survive"), [players[k] for k in lose_list.curselection()], numbers.get("limit"))
+                             numbers.get("survive"), [players[k] for k in lose_list.curselection()], numbers.get("limit"),
+                             None if place_first or leave.get() == escape.is_on() else leave.get())
         except Exception as error:
             messagebox.showerror("Objectives not saved", str(error), parent=win)
             return
         win.destroy()
         map_tab.info.set("Objectives saved.")
+        if place_first:
+            unit_info.want(escape.add)
+            map_tab.info.set("Now click the tile where Leif escapes.")
         if skipped:
             messagebox.showinfo("Rout", "These enemies share a character with a player or NPC unit, so the game cannot "
                                 "count them separately and rout ignores them: " + ", ".join(known.get(i, i) for i in skipped))

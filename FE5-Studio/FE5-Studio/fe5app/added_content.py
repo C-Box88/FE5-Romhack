@@ -31,8 +31,9 @@ def write_installer():
     folder_ = core.project / "custom"
     includes = "".join(('.enc "DialogueCharacters"\n' if p.name.endswith("Talk.asm") else "") + f'.include "{p.name}"\n'
                        for p in sorted(folder_.glob("Chapter*.asm")))
-    if (folder_ / "DeathQuotes.asm").exists():
-        includes += '.include "DeathQuotes.asm"\n'
+    for name in ("DeathQuotes.asm", "Escapes.asm"):
+        if (folder_ / name).exists():
+            includes += f'.include "{name}"\n'
     (folder_ / "_Installer.asm").write_text(includes, encoding="utf-8")
     build_file = core.project / "buildfile.asm"
     text = build_file.read_text(encoding="utf-8")
