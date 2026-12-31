@@ -13,6 +13,8 @@ The code is in the fe5app folder. To change something, open the file that covers
   chapter_tab.py    Chapters tab, items, ranks and step list
   talk_tab.py       Dialogue editor
   map_tab.py        Map drawing, unit placement and map files
+  tileset_tab.py    Custom map tiles and terrain
+  mapedit_tab.py    Map Edit tab: painting the map
   added_content.py  Added unit groups, conversations and the command palette
   flow_tab.py       Chapter flow and walk-ins
   places.py         Events, gate, houses, shops, doors and chests
@@ -33,32 +35,7 @@ A name written as module.name lives in that other file.
 """
 import importlib
 
-for name in (
-        "core",
-        "people_tab",
-        "battle_art",
-        "sprite_edit",
-        "stat_totals",
-        "portrait_art",
-        "naming",
-        "grouping",
-        "endings",
-        "chapter_tab",
-        "talk_tab",
-        "map_tab",
-        "added_content",
-        "flow_tab",
-        "places",
-        "escape",
-        "unit_info",
-        "objective_tab",
-        "chapter_setup",
-        "step_editor",
-        "quotes",
-        "debug_tab",
-        "toolbar",
-        "wipe",
-        "ordering",
-        "startup",
-):
+for name in ("core people_tab battle_art sprite_edit stat_totals portrait_art naming grouping endings chapter_tab "
+             "talk_tab map_tab tileset_tab mapedit_tab added_content flow_tab places escape unit_info objective_tab "
+             "chapter_setup step_editor quotes debug_tab toolbar wipe ordering startup").split():
     importlib.import_module("fe5app." + name)
