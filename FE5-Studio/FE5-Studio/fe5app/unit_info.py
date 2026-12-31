@@ -349,6 +349,7 @@ ttk.Button(map_tab.map_buttons, text="Add house", command=lambda: want(places.ad
 ttk.Button(map_tab.map_buttons, text="Add shop", command=lambda: want(places.add_shop)).grid(row=3, column=0, sticky="ew", padx=1, pady=1)
 ttk.Button(map_tab.map_buttons, text="Add chest", command=lambda: want(places.add_chest)).grid(row=3, column=1, sticky="ew", padx=1, pady=1)
 ttk.Button(map_tab.map_buttons, text="Add escape tile", command=lambda: want(lambda x, y: escape.add(x, y))).grid(row=7, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
+ttk.Button(map_tab.map_buttons, text="Add starting spot", command=lambda: want(places.add_start)).grid(row=8, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
 for k, (text, command) in enumerate((("Group walks in from...", lambda: want(flow_tab.group_walk)), ("Stop group walking", flow_tab.stop_walks),
                                      ("Preview walk-ins", flow_tab.preview_walks))):
     ttk.Button(map_tab.map_buttons, text=text, command=command).grid(row=4 + k, column=0, columnspan=2, sticky="ew", padx=1, pady=1)

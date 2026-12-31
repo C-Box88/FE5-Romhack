@@ -4,7 +4,7 @@ from tkinter import ttk
 import re
 import shutil
 import tkinter as tk
-from . import core, people_tab, naming, grouping, chapter_tab, talk_tab, map_tab, added_content, unit_info
+from . import core, people_tab, naming, grouping, chapter_tab, talk_tab, map_tab, added_content, unit_info, places
 from ._later import later
 # defined further on; only used once the program is running
 escape = later("escape")
@@ -123,6 +123,7 @@ def blank_chapter(boss, w, h):
     for path, content in ((event_path, text), (talk_path, talk)):
         people_tab.backup(path)
         path.write_text(content, encoding="utf-8")
+    places.reset_start_column()
     chapter_tab.forget_names(f"{stem}/")
     chapter_tab.load_chapter(n)
 
@@ -167,6 +168,7 @@ def restore_chapter():
         pass
     escape.restore_markers()
     map_tab.drawn.pop(chapter_tab.chapter[0], None)
+    places.reset_start_column()
     chapter_tab.forget_names(f"{chapter_tab.files[chapter_tab.chapter[0]].stem}/")
     chapter_tab.load_chapter(chapter_tab.chapter[0])
 

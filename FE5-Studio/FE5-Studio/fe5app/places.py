@@ -13,7 +13,7 @@ step_editor = later("step_editor")
 
 # ---- Gate, houses, shops and doors ----
 XY = r"\[(\d+), (\d+)\]"
-BADGE = {"chest": ("C", "#a3e635"), "gate": ("G", "#facc15"), "house": ("H", "#fb923c"), "shop": ("S", "#22d3ee"), "door": ("D", "#c084fc"), "escape": ("E", "#f87171")}
+BADGE = {"chest": ("C", "#a3e635"), "gate": ("G", "#facc15"), "house": ("H", "#fb923c"), "shop": ("S", "#22d3ee"), "door": ("D", "#c084fc"), "escape": ("E", "#f87171"), "start": ("", "#f8fafc")}
 feature_marks, held_mark, pending = {}, [None], [None]
 
 # ---- Adding and removing events ----
@@ -166,6 +166,75 @@ def shop_lines():
         if (m := re.search("SHOP " + XY, l)) and label in active:
             yield i, label, (int(m[1]), int(m[2]))
 
+# ---- Starting positions: where the army you carry over is placed, in order ----
+def start_lines(text_lines=None):
+    """(line number, (x, y)) of each starting position."""
+    out, inside = [], False
+    for i, l in enumerate(chapter_tab.lines if text_lines is None else text_lines):
+        t = l.split(";")[0].strip()
+        if t == "_StartingPositions":
+            inside = True
+        elif inside and (m := re.match(r"\.byte " + XY, t)):
+            out.append((i, (int(m[1]), int(m[2]))))
+        elif inside and t:
+            break
+    return out
+
+def deploys_army():
+    return any(l.split(";")[0].strip() == "macroLoadPlayerUnitsByStartingPositions" for l in chapter_tab.lines)
+
+def set_start_column(value):
+    """Tell the chapter table where this chapter's list is."""
+    table_, i = map_tab.chapter_row()
+    column = table_[0].index("StartingPositions")
+    if table_[i][column] != value:
+        table_[i][column] = value
+        map_tab.write_chapter_table(table_)
+
+def reset_start_column():
+    """After a chapter's events are put back, drop a reference to a list they no longer have."""
+    path = core.project / "tables/CHAPTERS/ChapterDataTable.csv"
+    saved = path.with_name(path.name + ".original")
+    if not saved.exists():
+        return
+    table_, i = map_tab.chapter_row()
+    old = next(r for r in core.rows(saved) if r and r[0] == table_[i][0])
+    set_start_column(old[table_[0].index("StartingPositions")])
+
+def start_list():
+    """The line that opens this chapter's list, making an empty list if there is none."""
+    def find():
+        return next((i for i, l in enumerate(chapter_tab.lines) if l.split(";")[0].strip() == "_StartingPositions"), None)
+    if find() is None:  # it goes at the end of the chapter's data
+        stem = chapter_tab.files[chapter_tab.chapter[0]].stem
+        data = next((i for i, l in enumerate(chapter_tab.lines) if re.match(rf"\s*event{stem}Data\b", l)), None)
+        end = None if data is None else next((i for i in range(data, len(chapter_tab.lines))
+                                              if re.match(r"\s*\.(endsection|send)\b", chapter_tab.lines[i])), None)
+        if end is None:
+            return None
+        chapter_tab.lines[end:end] = ["        _StartingPositions", "        .char -1", ""]
+    return find()
+
+def add_start(x, y):
+    if any(where == (x, y) for _, where, _ in features()):
+        messagebox.showinfo("Starting spot", "Something is already on that tile.")
+        return
+    if added_content.room_left() < 2:
+        messagebox.showinfo("Starting spot", "The original chapters have no room for more.")
+        return
+    end = start_list()
+    if end is None:
+        messagebox.showinfo("Starting spot", "This chapter is laid out differently, so a list cannot be added.")
+        return
+    stem = chapter_tab.files[chapter_tab.chapter[0]].stem
+    set_start_column(f"event{stem}Data._StartingPositions")
+    spots = start_lines()
+    at = spots[-1][0] if spots else end
+    chapter_tab.lines.insert(at + 1, f"          .byte [{x}, {y}]")
+    features_changed()
+    map_tab.info.set(f"Starting spot {len(spots) + 1} added." + ("" if deploys_army() else
+                     " The opening does not use these yet: it needs macroLoadPlayerUnitsByStartingPositions."))
+
 def features():
     found = {}
     for label, a, b, where in definitions_in(chapter_tab.lines):
@@ -187,6 +256,8 @@ def features():
         found[("chest", where)] = name
     for where in escape.tiles() if escape.is_on() else []:  # other arrows only point at a gate or exit
         found[("escape", where)] = ""
+    for n, (_, where) in enumerate(start_lines(), 1):
+        found[("start", where)] = str(n)
     return [(kind, where, label) for (kind, where), label in found.items()]
 
 def draw_features():
@@ -194,6 +265,8 @@ def draw_features():
     feature_marks.clear()
     for kind, (x, y), label in features():
         letter, color = BADGE[kind]
+        if kind == "start":
+            letter = label  # its place in the deployment order
         wrong = terrain_missing(kind, (x, y)) is not None
         a = map_tab.canvas.create_rectangle(x * 32, y * 32, x * 32 + 15, y * 32 + 15, fill=color,
                                     outline="red" if wrong else "black", width=3 if wrong else 1, tags="feature")
@@ -225,7 +298,7 @@ def original_tile(kind):
 
 def terrain_missing(kind, where):
     """The tile to paint if this spot lacks the terrain the game needs, else None."""
-    if kind == "escape":  # any tile the lord can stand on
+    if kind in ("escape", "start"):  # any tile a unit can stand on
         return None
     wanted_tile = original_tile(kind)
     if wanted_tile is None:
@@ -253,6 +326,10 @@ def move_feature(kind, old, new):
         return
     if kind == "escape":
         return escape.move(old, new)
+    if kind == "start":
+        i = next(i for i, where in start_lines() if where == old)
+        chapter_tab.lines[i] = chapter_tab.lines[i].replace(f"[{old[0]}, {old[1]}]", f"[{new[0]}, {new[1]}]")
+        return features_changed()
     if kind == "chest":
         rules, _ = read_rules(kind, old)
         write_rules(kind, old, [])
@@ -579,7 +656,8 @@ def map_press(event):
         tile = terrain_missing(mark[0], mark[1])
         map_tab.info.set(tile_help(mark[0], tile) if tile is not None else
                  {"gate": "Gate (seize point)", "house": "House", "shop": "Shop", "door": "Door", "chest": "Chest",
-                  "escape": "Escape tile. Drag to move, right-click to remove."}[mark[0]])
+                  "escape": "Escape tile. Drag to move, right-click to remove.",
+                  "start": f"Starting spot {mark[2]}. Drag to move, right-click to remove."}[mark[0]])
     else:
         map_tab.press(event)
 
@@ -622,9 +700,12 @@ def map_right(event):
     if not mark:
         return map_tab.remove(event)
     kind, where, label = mark
-    if kind not in ("house", "shop", "chest", "escape"):
+    if kind not in ("house", "shop", "chest", "escape", "start"):
         messagebox.showinfo("Remove", "This can be moved, but not removed.")
-    elif messagebox.askyesno("Remove", f"Remove this {kind}?"):
+    elif messagebox.askyesno("Remove", f"Remove this {'starting spot' if kind == 'start' else kind}?"):
+        if kind == "start":
+            del chapter_tab.lines[next(i for i, spot in start_lines() if spot == where)]
+            return features_changed()
         if kind == "escape":
             return escape.remove(where)
         if kind in ("house", "chest"):
