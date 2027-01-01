@@ -208,6 +208,7 @@ BEHAVIORS = {
     "Guard: never moves, attacks": ((0x01, 0x03), "Stays on its tile and attacks what it can from there."),
     "Never moves or attacks": ((0x02, 0x03), "Stays on its tile and does not start fights."),
     "Wait, then charge": ((0x02, 0x08), "Once you come within 1.5x its movement, it charges."),
+    "Raid houses": ((0x02, 0x09), "Goes for houses that can be destroyed."),
 }
 MOVE_HELP = {"Flee": "Runs away.", "CaptureGate": "Heads for the gate to seize it.",
              "CaptureThrone": "Heads for the throne to seize it.", "CaptureExit": "Heads for the exit.",
@@ -536,18 +537,21 @@ def export_map():
     w, h = data[0] | data[1] << 8, data[2] | data[3] << 8
     ids = [str((data[4 + k * 2] | data[5 + k * 2] << 8) // 8 + 1) for k in range(w * h)]
     grid = ",\n".join(",".join(ids[y * w:(y + 1) * w]) for y in range(h))
+    extra = ""
+    for n, (left, top, cw, ch, hidden, tiles) in enumerate(change_list()):
+        cells = [0] * (w * h)
+        for k, tile in enumerate(tiles):
+            cells[(top + k // cw) * w + left + k % cw] = tile + 1
+        rows_ = ",\n".join(",".join(map(str, cells[y * w:(y + 1) * w])) for y in range(h))
+        prop = '<properties><property name="Reveal" value="False"/></properties>' if hidden else ""
+        extra += f'<layer name="Change {n}" width="{w}" height="{h}" visible="0">{prop}<data encoding="csv">\n{rows_}\n</data></layer>\n'
     (Path(folder_) / f"{stem}.tmx").write_text(
         f'<?xml version="1.0" encoding="UTF-8"?>\n<map version="1.0" orientation="orthogonal" width="{w}" height="{h}" tilewidth="16" tileheight="16">\n'
         f'<tileset firstgid="1" name="{stem}" tilewidth="16" tileheight="16" tilecount="1024" columns="32"><image source="{stem}_tiles.png" width="512" height="512"/></tileset>\n'
-        f'<layer name="Main" width="{w}" height="{h}"><data encoding="csv">\n{grid}\n</data></layer>\n</map>\n', encoding="utf-8")
+        f'<layer name="Main" width="{w}" height="{h}"><data encoding="csv">\n{grid}\n</data></layer>\n{extra}</map>\n', encoding="utf-8")
     messagebox.showinfo("Exported", f"Open {stem}.tmx in Tiled, save it, then use Import map.")
 
-def read_tmx(path):
-    """Returns (width, height, tile numbers, chapter stem whose tileset the map uses, or None)."""
-    tree_ = ET.parse(path).getroot()
-    layers = tree_.findall("layer")
-    layer = next((l for l in layers if l.get("name", "").lower() == "main"), layers[0])
-    w, h = int(layer.get("width")), int(layer.get("height"))
+def layer_gids(layer):
     node = layer.find("data")
     if node.get("encoding") == "csv":
         gids = [int(v) for v in node.text.replace("\n", "").split(",") if v.strip()]
@@ -557,6 +561,96 @@ def read_tmx(path):
         gids = [int.from_bytes(raw[k:k + 4], "little") for k in range(0, len(raw), 4)]
     else:
         raise ValueError("In Tiled, set the tile layer format to CSV.")
+    return gids
+
+def main_layer(layers):
+    return next((l for l in layers if l.get("name", "").lower() == "main"), layers[0])
+
+# ---- Map changes: every tile layer besides Main, numbered from 0 in Tiled's list from bottom to top ----
+def read_changes(path):
+    """The change data in the game's format, or b"" if the map has only its main layer."""
+    tree_ = ET.parse(path).getroot()
+    layers = tree_.findall("layer")
+    main = main_layer(layers)
+    width = int(main.get("width"))
+    firsts = sorted(int(t.get("firstgid")) for t in tree_.findall("tileset"))
+    first = [f for f in firsts if f <= max(layer_gids(main))][-1]
+    found = []
+    for layer in layers:
+        if layer is main:
+            continue
+        name = layer.get("name", "?")
+        cells = {(k % width, k // width): g for k, g in enumerate(layer_gids(layer)) if g}
+        if not cells:
+            continue
+        left, top = min(x for x, y in cells), min(y for x, y in cells)
+        w = max(x for x, y in cells) - left + 1
+        h = max(y for x, y in cells) - top + 1
+        # the game changes whole rectangles, so gaps (beside a roof peak) keep the Main layer's tile
+        under = layer_gids(main)
+        for y in range(top, top + h):
+            for x in range(left, left + w):
+                cells.setdefault((x, y), under[y * width + x])
+        if any(g & 0xE0000000 or not 0 <= g - first < 1024 for g in cells.values()):
+            raise ValueError(f"Layer '{name}' must use unflipped tiles from the same tileset as Main.")
+        hidden = any(q.get("name", "").lower() == "reveal" and q.get("value", "").lower() == "false"
+                     for q in layer.iter("property"))
+        tiles = [cells[x, y] - first for y in range(top, top + h) for x in range(left, left + w)]
+        found.append((left, top, w, h, hidden, tiles))
+    return pack_changes(found)
+
+def pack_changes(changes):
+    if not changes:
+        return b""
+    if len(changes) > 255:
+        raise ValueError("Too many change layers.")
+    heads, body = bytearray(), bytearray()
+    for x, y, w, h, hidden, tiles in changes:
+        heads += (2 + 6 * len(changes) + len(body)).to_bytes(2, "little") + bytes([x | (0x80 if hidden else 0), y, w, h])
+        body += b"".join((n * 8).to_bytes(2, "little") for n in tiles)
+    return bytes([len(changes), sum(c[4] for c in changes)]) + bytes(heads + body)
+
+def unpack_changes(data):
+    out = []
+    for n in range(data[0] if data else 0):
+        at = 2 + n * 6
+        start = data[at] | data[at + 1] << 8
+        x, y, w, h = data[at + 2:at + 6]
+        tiles = [(data[start + k * 2] | data[start + k * 2 + 1] << 8) // 8 for k in range(w * h)]
+        out.append((x & 0x7F, y, w, h, bool(x & 0x80), tiles))
+    return out
+
+def slot_of(i):
+    """The address of the space kept for chapter table row i's custom map."""
+    return (0x34 + i * 0x1000 // 0x8000) << 16 | 0x8000 + i * 0x1000 % 0x8000
+
+def own_changes():
+    """The packed changes stored after this chapter's custom map, or b""."""
+    table_, i = chapter_row()
+    saved = core.project / "maps" / (chapter_tab.files[chapter_tab.chapter[0]].stem + ".bin")
+    value = table_[i][5]
+    if not saved.exists() or not value.startswith("$") or not 0 < int(value[1:], 16) - slot_of(i) < 0x1000:
+        return b""
+    return saved.read_bytes()[int(value[1:], 16) - slot_of(i):]
+
+def change_list():
+    """This chapter's map changes. The original ones count only while the original map is in use."""
+    tail = own_changes()
+    if tail:
+        return unpack_changes(bytes(core.rp.decompress(tail, 0, bytearray())[0]))
+    table_, i = chapter_row()
+    saved = core.project / "maps" / (chapter_tab.files[chapter_tab.chapter[0]].stem + ".bin")
+    if saved.exists() or not table_[i][5].startswith("$"):
+        return []
+    return unpack_changes(unpack(int(table_[i][5][1:], 16)))
+
+def read_tmx(path):
+    """Returns (width, height, tile numbers, chapter stem whose tileset the map uses, or None)."""
+    tree_ = ET.parse(path).getroot()
+    layers = tree_.findall("layer")
+    layer = main_layer(layers)
+    w, h = int(layer.get("width")), int(layer.get("height"))
+    gids = layer_gids(layer)
     if len(gids) != w * h:
         raise ValueError("The tile layer does not match the map size.")
     if any(g & 0xE0000000 for g in gids):
@@ -588,14 +682,63 @@ def read_tmx(path):
     stem = next((m[0] for t in hints if (m := re.search(r"Chapter\d+x?(?!\d)", t)) and m[0] in known), None)
     return w, h, [g - first for g in gids], stem
 
+def tileset_row(stem):
+    """The table row holding a chapter's tiles. A custom tileset is read as it is now; otherwise the
+    untouched table is used, because Clean slate points every chapter at Chapter 1's tiles."""
+    path = core.project / "tables/CHAPTERS/ChapterDataTable.csv"
+    saved = path.with_name(path.name + ".original")
+    name = stem + "ChapterData"
+    now = next((r for r in core.rows(path) if r and r[0] == name), None)
+    if now and (core.project / "graphics/custom_tilesets" / (now[1].strip("$") + ".bin")).exists():
+        return now
+    return next((r for r in core.rows(saved if saved.exists() else path) if r and r[0] == name), None)
+
+def change_tileset(source):
+    """Give this chapter another chapter's tiles. The map layout stays as it is."""
+    other = tileset_row(chapter_tab.files[source].stem)
+    if other is None:
+        raise ValueError("That chapter has no entry in the chapter table.")
+    table_, i = chapter_row()
+    for column in TILE_COLUMNS:
+        table_[i][column] = other[column]
+    write_chapter_table(table_)
+    drawn.pop(chapter_tab.chapter[0], None)
+    draw_chapter_map()
+
+def tileset_dialog():
+    win = core.window("Change tileset")
+    titles_ = [chapter_tab.chapter_list.get(k) for k in range(chapter_tab.chapter_list.size())]
+    style_ = tk.StringVar(value=titles_[chapter_tab.chapter[0]])
+    ttk.Label(win, text="Use the tiles from").grid(row=0, column=0, padx=6, pady=8)
+    ttk.Combobox(win, textvariable=style_, values=titles_, state="readonly", width=38).grid(row=0, column=1, padx=6)
+    ttk.Label(win, wraplength=380, text="Your map layout is kept. Pick the chapter whose tile sheet you painted with.").grid(
+        row=1, column=0, columnspan=2, padx=8)
+
+    def ok():
+        try:
+            table_, i = chapter_row()
+            custom = core.project / "graphics/custom_tilesets" / (table_[i][1].strip("$") + ".bin")
+            if custom.exists() and not messagebox.askyesno(
+                    "Custom tileset", "This chapter stops using its custom tileset. Continue?", parent=win):
+                return
+            change_tileset(titles_.index(style_.get()))
+        except Exception as error:
+            messagebox.showerror("Tileset not changed", str(error), parent=win)
+        else:
+            win.destroy()
+    ttk.Button(win, text="Change", command=ok).grid(row=2, column=0, columnspan=2, pady=8)
+
 def install_map(path):
     """Save the map and, if it was painted with another chapter's tileset, switch this chapter to it.
     Returns (width, height, note)."""
     w, h, ids, stem = read_tmx(path)
+    changes = read_changes(path)
     if not stem or stem == chapter_tab.files[chapter_tab.chapter[0]].stem:
-        return (*save_map(w, h, ids), "")
+        size = save_map(w, h, ids, changes)
+        places.sync_raids()
+        return (*size, "")
     table_, i = chapter_row()
-    other = next((r for r in table_ if r and r[0] == stem + "ChapterData"), None)
+    other = tileset_row(stem)
     if other is None:
         raise ValueError(f"{stem} has no entry in the chapter table.")
     old = [table_[i][c] for c in TILE_COLUMNS]
@@ -603,13 +746,14 @@ def install_map(path):
         table_[i][c] = other[c]
     write_chapter_table(table_)
     try:
-        size = save_map(w, h, ids)
+        size = save_map(w, h, ids, changes)
     except Exception:
         table_, i = chapter_row()  # put the old tileset back
         for c, v in zip(TILE_COLUMNS, old):
             table_[i][c] = v
         write_chapter_table(table_)
         raise
+    places.sync_raids()
     return (*size, f"\nThis chapter now uses the tileset from {stem}.")
 
 def current_ids():
@@ -618,7 +762,8 @@ def current_ids():
     w, h = data[0] | data[1] << 8, data[2] | data[3] << 8
     return w, h, [(data[4 + k * 2] | data[5 + k * 2] << 8) // 8 for k in range(w * h)]
 
-def save_map(w, h, ids):
+def save_map(w, h, ids, changes=None):
+    """changes: new change data (b"" for none), or None to keep what this chapter has."""
     table_, i = chapter_row()
     if not (15 <= w <= 64 and 10 <= h <= 64) or w * h > 1200:
         raise ValueError("Use 15 to 64 tiles wide, 10 to 64 tall, and no more than 1200 tiles in total.")
@@ -627,13 +772,20 @@ def save_map(w, h, ids):
     stem = chapter_tab.files[chapter_tab.chapter[0]].stem
     offset = i * 0x1000
     address = (0x34 + offset // 0x8000) << 16 | 0x8000 + offset % 0x8000
-    if len(packed) > 0x1000:
-        raise ValueError("This map is too large.")
+    old_tail = own_changes()
+    tail = old_tail if changes is None else portrait_art.compress(changes) if changes else b""
+    if len(packed) + len(tail) > 0x1000:
+        raise ValueError("This map and its changes are too large.")
     (core.project / "maps").mkdir(exist_ok=True)
-    (core.project / "maps" / f"{stem}.bin").write_bytes(packed)
+    (core.project / "maps" / f"{stem}.bin").write_bytes(packed + tail)
     table_path = core.project / "tables/CHAPTERS/ChapterDataTable.csv"
     people_tab.backup(table_path)
     table_[i][4] = f"${address:06X}"
+    if tail:
+        table_[i][5] = f"${address + len(packed):06X}"
+    elif old_tail:
+        saved_table = table_path.with_name(table_path.name + ".original")
+        table_[i][5] = next(r for r in core.rows(saved_table) if r and r[0] == table_[i][0])[5]
     with open(table_path, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(table_)
     build_file = core.project / "buildfile.asm"
@@ -740,9 +892,11 @@ def make_new_map(source, w, h):
     if not (15 <= w <= 64 and 10 <= h <= 64) or w * h > 1200:
         raise ValueError("Use 15 to 64 tiles wide, 10 to 64 tall, and no more than 1200 tiles in total.")
     table_, i = chapter_row()
-    other = next(r for r in table_ if r and r[0] == chapter_tab.files[source].stem + "ChapterData")
+    other = tileset_row(chapter_tab.files[source].stem)
+    # pick the blank tile from the source chapter's map, preferring one drawn with these same tiles
     saved = core.project / "maps" / (chapter_tab.files[source].stem + ".bin")
-    if saved.exists():
+    now = next(r for r in table_ if r and r[0] == other[0])
+    if saved.exists() and now[1] == other[1]:
         data = bytes(core.rp.decompress(saved.read_bytes(), 0, bytearray())[0])
     else:
         data = unpack(int(other[4].strip("$"), 16))
@@ -755,7 +909,7 @@ def make_new_map(source, w, h):
         pixels = render(table_[i], one)[0].convert("L").tobytes()
         return sum(pixels) / len(pixels) > 30
     ranked = sorted(set(ids), key=ids.count, reverse=True)
-    save_map(w, h, [next((n for n in ranked if visible(n)), ranked[0])] * (w * h))
+    save_map(w, h, [next((n for n in ranked if visible(n)), ranked[0])] * (w * h), b"")
 
 def restore_map():
     """Remove a custom map so the chapter uses its original one again."""
@@ -766,7 +920,7 @@ def restore_map():
     if not saved.exists() or not (core.project / "maps" / f"{stem}.bin").exists():
         raise ValueError("This chapter already uses its original map.")
     old = next(r for r in core.rows(saved) if r and r[0] == table_[i][0])
-    for column in TILE_COLUMNS + (4,):
+    for column in TILE_COLUMNS + (4, 5):
         table_[i][column] = old[column]
     write_chapter_table(table_)
     build_file = core.project / "buildfile.asm"
@@ -855,6 +1009,7 @@ map_buttons.pack(fill="x", pady=4)
 for k, (text, command) in enumerate((("Export for Tiled", export_map), ("Import map", import_map),
                                      ("New map", new_map), ("Delete map", delete_map))):
     ttk.Button(map_buttons, text=text, command=command).grid(row=k // 2, column=k % 2, sticky="ew", padx=1, pady=1)
+ttk.Button(tool, text="Change tileset...", command=tileset_dialog).pack(fill="x", pady=(0, 4))
 canvas.bind("<Button-1>", press)
 canvas.bind("<B1-Motion>", drag)
 canvas.bind("<ButtonRelease-1>", drop)

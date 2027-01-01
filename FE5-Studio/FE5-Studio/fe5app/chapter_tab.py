@@ -189,6 +189,9 @@ def pretty(line):
         return f"{known.get(u[1], u[1])}  |  {u[2]}  |  level {u[9]}  |  tile {u[5]},{u[6]}  |  {u[8] or 'no items'}"
     if line.strip() == "UNIT":
         return ""
+    if m := re.match(r"\s*LOAD_GROUP\w*\s+(?:\w+\.)?(\w+)", line):
+        if own_name(m[1]):  # a group you renamed
+            return f"Units appear: {own_name(m[1])}"
     if shown := endings.plain(line):
         return shown
     m = re.match(r"\s*(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", line)

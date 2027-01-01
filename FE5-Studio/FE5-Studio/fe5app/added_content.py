@@ -212,6 +212,9 @@ def insert_command(name, position):
         chapter_tab.lines[at:at] = ["          " + t for t in new]
         chapter_tab.dirty["events"] = True
         step_editor.save_events()
+    if name == "Move camera":  # pick the view on the map instead of typing numbers
+        return step_editor.pick_view(0, 0, step_editor.CAMERA_OFFSET["SCROLL_CAMERA_COORDS"],
+                                     lambda x, y: put({"x": x, "y": y}))
     if not fields_:
         return put({})
     win = core.window(name)

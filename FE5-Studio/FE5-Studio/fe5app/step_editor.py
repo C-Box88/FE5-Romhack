@@ -2,6 +2,7 @@
 from tkinter import messagebox
 from tkinter import simpledialog
 from tkinter import ttk
+from PIL import Image, ImageTk
 import json
 import re
 import textwrap
@@ -16,6 +17,68 @@ def replace(i, text):
     chapter_tab.lines[chapter_tab.span[0] + i] = "          " + text
     chapter_tab.refresh(i)
 
+# The screen shows 16 x 14 tiles. The game puts its top left corner this many tiles left of and above
+# the command's coordinates (a scroll uses 7, an instant jump 8), never past the edge of the map.
+CAMERA_OFFSET = {"SCROLL_CAMERA_COORDS": 7, "SET_CAMERA_POSITION": 8}
+
+def view_corner(x, y, offset, w, h):
+    return max(0, min(x - offset, w - 16)), max(0, min(y - offset, h - 14))
+
+def pick_view(x, y, offset, done):
+    """A map window with a draggable camera view; done gets the new coordinates."""
+    try:
+        table_, i = map_tab.chapter_row()
+        img, w, h = map_tab.render(table_[i], map_tab.map_bytes(table_[i]))
+    except Exception as error:
+        messagebox.showerror("Camera", f"This map cannot be drawn: {error}")
+        return
+    win = core.window("Camera view")
+    size = max(8, min(32, (win.winfo_screenwidth() - 100) // w, (win.winfo_screenheight() - 200) // h))
+    canvas = tk.Canvas(win, width=w * size, height=h * size, highlightthickness=0, cursor="fleur")
+    canvas.pack(padx=8, pady=8)
+    win.photo = ImageTk.PhotoImage(img.resize((w * size, h * size), Image.NEAREST))
+    canvas.create_image(0, 0, image=win.photo, anchor="nw")
+    start = view_corner(x, y, offset, w, h)
+    corner, grab = list(start), [0, 0]
+    wide, tall = min(16, w) * size, min(14, h) * size
+    boxes = [canvas.create_rectangle(0, 0, 0, 0, outline=color, width=width) for color, width in (("black", 6), ("#facc15", 2))]
+    label = ttk.Label(win)
+    label.pack()
+
+    def result():  # keep the original numbers when the view has not moved
+        return (x, y) if tuple(corner) == start else (corner[0] + offset, corner[1] + offset)
+
+    def draw():
+        left, top = corner[0] * size, corner[1] * size
+        for box in boxes:
+            canvas.coords(box, left, top, left + wide, top + tall)
+        label.config(text="Drag the view. Coordinates: %d, %d" % result())
+
+    def move(left, top):
+        corner[0], corner[1] = max(0, min(left, w - 16)), max(0, min(top, h - 14))
+        draw()
+
+    def press(event):
+        column, row = event.x // size, event.y // size
+        inside = 0 <= column - corner[0] < 16 and 0 <= row - corner[1] < 14
+        grab[:] = [column - corner[0], row - corner[1]] if inside else [8, 7]  # outside: jump there
+        move(column - grab[0], row - grab[1])
+
+    canvas.bind("<Button-1>", press)
+    canvas.bind("<B1-Motion>", lambda e: move(e.x // size - grab[0], e.y // size - grab[1]))
+
+    def ok():
+        values = result()
+        win.destroy()
+        done(*values)
+    buttons = ttk.Frame(win)
+    buttons.pack(pady=8)
+    ttk.Button(buttons, text="OK", command=ok).pack(side="left", padx=4)
+    ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=4)
+    draw()
+    win.transient(core.root)
+    win.grab_set()
+
 def edit(_=None):
     i = index()
     if i is None:
@@ -24,8 +87,12 @@ def edit(_=None):
     sound = re.match(r"(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", text)
     move = re.match(r"MOVE_CHAR\s+(\w+),\s*\[(\d+),\s*(\d+)\](.*)", text)
     unit = re.match(chapter_tab.UNIT, text)
+    camera = re.match(r"(SCROLL_CAMERA_COORDS|SET_CAMERA_POSITION)\s*\[(\d+),\s*(\d+)\](.*)", text)
     if unit:
         edit_unit(i, unit)
+    elif camera:
+        pick_view(int(camera[2]), int(camera[3]), CAMERA_OFFSET[camera[1]],
+                  lambda x, y: replace(i, f"{camera[1]} [{x}, {y}]{camera[4]}"))
     elif sound:
         win = core.window("Music" if sound[1] == "SET_MUSIC" else "Sound")
         codes = {}

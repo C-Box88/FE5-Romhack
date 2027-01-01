@@ -161,7 +161,7 @@ def wipe_chapters():
                 table_[i][column] = first[column]
             table_[i][table_[0].index("ObjectiveMarkers")] = "None"  # escape arrows
             map_tab.write_chapter_table(table_)
-            map_tab.save_map(20, 16, tiles)
+            map_tab.save_map(20, 16, tiles, b"")
             people_tab.backup(path)
             path.write_text(events, encoding="utf-8")
             if talk:

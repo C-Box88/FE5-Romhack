@@ -342,6 +342,8 @@ def move_feature(kind, old, new):
         if any(s in l for s in starts):
             chapter_tab.lines[i] = l.replace(f"[{old[0]}, {old[1]}]", f"[{new[0]}, {new[1]}]")
     features_changed()
+    if kind == "house":
+        sync_raids()
 
 def add_shop(x, y):
     if list(shop_lines()):
@@ -391,12 +393,42 @@ def place_events(kind, where):
             body.append(t)
     return found
 
+def raids_at(kind, where):
+    """The events that let an enemy destroy the house here."""
+    return [e for e in place_events(kind, where)
+            if any("wCurrentPhase, Enemy" in l for l in chapter_tab.lines[e[1]:e[2] + 1])]
+
+def sync_raids():
+    """A raided house shows its Tiled change layer if it has one (the largest layer over the door),
+    otherwise just a closed door. Only events added by Studio are touched."""
+    changes = map_tab.change_list()
+    changed = False
+    a, b = location_range(chapter_tab.lines)
+    spots = {(int(m[1]), int(m[2])) for l in chapter_tab.lines[a:b] if (m := re.search("macroECCheckCoordinates " + XY, l))}
+    for x, y in spots:
+        cover = [(w * h, -n) for n, (left, top, w, h, _, _) in enumerate(changes)
+                 if left <= x < left + w and top <= y < top + h]
+        line = "          " + (f"macroDestroyHouseByTileChangeID {-max(cover)[1]}" if cover
+                              else f"macroASMCSingleTileChangeByCoords [{x}, {y}], $03F0")
+        for label, *_ in raids_at("house", (x, y)):
+            if not label.startswith("PlaceEvent"):
+                continue
+            for i in list(body_of(label))[1:]:
+                if ("macroDestroyHouseByTileChangeID" in chapter_tab.lines[i]
+                        or "macroASMCSingleTileChangeByCoords" in chapter_tab.lines[i]) and chapter_tab.lines[i] != line:
+                    chapter_tab.lines[i] = line
+                    changed = True
+    if changed:
+        chapter_tab.dirty["events"] = True
+        step_editor.save_events()
+
 def read_rules(kind, where):
     """What each visitor gets now, and whether the script does anything this editor cannot keep."""
     rules, unusual = [], False
     known = ("macroItemHouse", "macroDialogue", "DIALOGUE", "YIELD", "macroASMCActiveUnit", "macroGiveActiveUnitItem",
              "macroASMCAddGoldWord", "macroASMCSingleTileChangeByCoords")
-    for label, a, b, flag, who in place_events(kind, where):
+    raids = raids_at(kind, where)
+    for label, a, b, flag, who in [e for e in place_events(kind, where) if e not in raids]:
         rule = {"who": who, "talk": None, "item": None, "gold": 0}
         for i in list(body_of(label))[1:]:
             t = chapter_tab.lines[i].split(";")[0].strip()
@@ -425,11 +457,14 @@ def new_flag():
     chapter_tab.lines.insert(at + 1, f"          _FlagAdded{n} = enum.enum()")
     return f"_FlagAdded{n}"
 
-def write_rules(kind, where, rules):
+def write_rules(kind, where, rules, raid=False):
     """Replace the events at a spot with one event per rule (none removes the place)."""
     x, y = where
     old = place_events(kind, where)
-    flag = next((f for _, _, _, f, _ in old if f != "FlagAlwaysZero"), None)
+    raids = raids_at(kind, where)
+    flag = next((e[3] for e in old if e not in raids and e[3] != "FlagAlwaysZero"), None)
+    if raid and raids and rules:  # keep the raid that is already there, as it is
+        old = [e for e in old if e not in raids]
     stale = {label for label, *_ in old if label.startswith("PlaceEvent")}
     for label, a, b, _, _ in reversed(old):
         del chapter_tab.lines[a:b + 1]
@@ -477,9 +512,19 @@ def write_rules(kind, where, rules):
         if kind == "house" and reward:
             body.append(f"macroASMCSingleTileChangeByCoords [{x}, {y}], $03F0")
         scripts += [label] + ["          " + l for l in body] + ["        END2", ""]
+    if raid and not raids:
+        # it shares the house's flag, so a destroyed house cannot be visited and a visited one is safe
+        while any(l.strip() == f"PlaceEvent{chapter_tab.files[chapter_tab.chapter[0]].stem}N{n}" for l in chapter_tab.lines):
+            n += 1
+        label = f"PlaceEvent{chapter_tab.files[chapter_tab.chapter[0]].stem}N{n}"
+        definitions_ += [f"          EVENT {flag}, {label}", f"            macroECCheckCoordinates [{x}, {y}]",
+                         "            CMP_WORD wCurrentPhase, Enemy", "          END_DEFINITION"]
+        scripts += [label, f"          macroASMCSingleTileChangeByCoords [{x}, {y}], $03F0", "        END1", ""]
     end = location_range(chapter_tab.lines)[1]
     chapter_tab.lines[end:end] = definitions_
     chapter_tab.lines.extend(scripts)
+    if raid:
+        sync_raids()
 
 def edit_place(kind, where):
     rules, unusual = read_rules(kind, where)
@@ -517,6 +562,11 @@ def edit_place(kind, where):
         widgets[-1].grid(row=row_, column=4)
         held.append(entry_)
 
+    had_raid = bool(raids_at(kind, where))
+    raid = tk.BooleanVar(win, value=had_raid)
+    if kind == "house":
+        ttk.Checkbutton(win, text="Enemies can destroy this house", variable=raid).pack(anchor="w", padx=8)
+
     def save():
         new = []
         for row_ in (h for h in held if not h["removed"]):
@@ -532,9 +582,11 @@ def edit_place(kind, where):
         if len({r["who"] for r in new}) != len(new):
             messagebox.showerror("Check this", "Use each unit only once.", parent=win)
             return
-        if added_content.room_left() < 30 * max(0, len(new) - len(rules)):
+        extra = max(0, len(new) - len(rules)) + (raid.get() and not had_raid)
+        if added_content.room_left() < 30 * extra:
             messagebox.showerror("No room", "The original chapters have no room for more rows.", parent=win)
             return
+        wanted = raid.get()
         win.destroy()
         for rule in new:
             if rule["talk"] == "(new conversation)":
@@ -543,7 +595,7 @@ def edit_place(kind, where):
                 rule["talk"] = None
             elif rule["talk"] in talk_tab.talks:
                 rule["talk"] = talk_tab.words[talk_tab.talks[rule["talk"]]].strip()
-        write_rules(kind, where, new)
+        write_rules(kind, where, new, wanted)
         features_changed()
 
     for rule in rules or [{"who": None, "talk": None, "item": "Vulnerary", "gold": 0}]:

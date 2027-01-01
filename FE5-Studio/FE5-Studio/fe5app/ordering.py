@@ -69,6 +69,9 @@ def reorder_chapters(order):
     for stem in mapped:
         i = next(i for i, r in enumerate(out[chapter_table]) if r and r[0] == stem + "ChapterData")
         address = (0x34 + i * 0x1000 // 0x8000) << 16 | 0x8000 + i * 0x1000 % 0x8000
+        row = out[chapter_table][i]
+        if row[5].startswith("$") and 0 < int(row[5][1:], 16) - int(row[4][1:], 16) < 0x1000:  # changes after the map
+            row[5] = f"${address + int(row[5][1:], 16) - int(row[4][1:], 16):06X}"
         out[chapter_table][i][4] = f"${address:06X}"
         build_text += f'\n* = ${0x5A0000 + i * 0x1000:06X}\n.logical ${address:06X}\n.binary "maps/{stem}.bin"\n.here\n'
 

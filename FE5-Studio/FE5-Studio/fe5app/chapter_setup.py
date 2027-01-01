@@ -115,7 +115,7 @@ def blank_chapter(boss, w, h):
     for column in map_tab.TILE_COLUMNS:
         table_[i][column] = old[column]
     map_tab.write_chapter_table(table_)
-    map_tab.save_map(w, h, tiles)
+    map_tab.save_map(w, h, tiles, b"")
     escape.write_markers([])  # the old arrows belong to the old map
     for kind in ("Units", "Talk"):
         if added_content.extra_file(kind).exists():
