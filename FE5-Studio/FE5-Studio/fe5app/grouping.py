@@ -41,6 +41,26 @@ if not core.cfg.get("lord_group_fixed"):
     core.cfg["lord_group_fixed"] = True
     core.CONFIG.write_text(json.dumps(core.cfg))
 
+placed = {}  # each character's group, including ones the search is hiding
+
+def apply_search(*_):
+    """Show only the characters whose name or ID begins with the typed text, and their groups."""
+    tree = people_tab.tree
+    typed = search_var.get().strip().lower()
+    shown = naming.shown_names() if typed else {}
+    at = 0
+    for group in GROUPS:
+        iid = "group:" + group
+        found = [n for n in core.chars if placed.get(n) == group
+                 and (n.lower().startswith(typed) or shown.get(n, "").lower().startswith(typed))]
+        tree.set_children(iid, *found)  # the rest are only hidden
+        if found or not typed:
+            tree.move(iid, "", at)
+            at += 1
+        else:
+            tree.detach(iid)
+        tree.item(iid, text=f"{group} ({len(found)})")
+
 def regroup():
     result = default_groups()
     result.update({k: v for k, v in core.cfg.get("groups", {}).items() if k in result})
@@ -48,10 +68,19 @@ def regroup():
         iid = "group:" + group
         if not people_tab.tree.exists(iid):
             people_tab.tree.insert("", "end", iid=iid, open=group == GROUPS[0], tags="header")
-    for n in core.chars:
-        people_tab.tree.move(n, "group:" + result[n], "end")
-    for group in GROUPS:
-        people_tab.tree.item("group:" + group, text=f"{group} ({len(people_tab.tree.get_children('group:' + group))})")
+    placed.clear()
+    placed.update(result)
+    apply_search()
+
+# ---- Search ----
+search_var = tk.StringVar()
+search_bar = ttk.Frame(people_tab.holder, padding=(4, 4))
+search_bar.pack(side="top", fill="x", before=people_tab.tree)
+ttk.Label(search_bar, text="Search").pack(side="left", padx=(0, 6))
+search_entry = ttk.Entry(search_bar, textvariable=search_var)
+search_entry.pack(side="left", fill="x", expand=True)
+search_entry.bind("<Escape>", lambda e: search_var.set(""))
+search_var.trace_add("write", apply_search)
 
 group_var = tk.StringVar()
 group_box = ttk.Combobox(people_tab.cbar, textvariable=group_var, values=GROUPS, state="readonly", width=18)
@@ -64,8 +93,9 @@ def set_group(name, group):
         core.cfg.get("groups", {}).pop(name, None)
     core.CONFIG.write_text(json.dumps(core.cfg))
     regroup()
-    people_tab.tree.see(name)
-    group_var.set(people_tab.tree.item(people_tab.tree.parent(name), "text").rsplit(" (", 1)[0])
+    if people_tab.tree.parent(name):  # not hidden by the search
+        people_tab.tree.see(name)
+    group_var.set(placed[name])
     if hasattr(map_tab, "who_box_"):
         map_tab.who_box_.config(values=map_tab.names_of_type())
 
@@ -97,5 +127,5 @@ ttk.Label(people_tab.cbar, text="  Move to group").pack(side="left", padx=4)
 group_box.pack(side="left")
 ttk.Label(people_tab.cbar, text="(or right-click a character)").pack(side="left", padx=4)
 group_box.bind("<<ComboboxSelected>>", move_group, add="+")
-people_tab.tree.bind("<<TreeviewSelect>>", lambda e: people_tab.current[0] and group_var.set(people_tab.tree.item(people_tab.tree.parent(people_tab.current[0]), "text").rsplit(" (", 1)[0]), add="+")
+people_tab.tree.bind("<<TreeviewSelect>>", lambda e: people_tab.current[0] and group_var.set(placed.get(people_tab.current[0], "")), add="+")
 regroup()

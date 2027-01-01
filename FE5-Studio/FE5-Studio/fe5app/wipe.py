@@ -5,7 +5,7 @@ from tkinter import ttk
 import re
 import shutil
 import time
-from . import core, people_tab, chapter_tab, talk_tab, map_tab, chapter_setup, toolbar
+from . import core, people_tab, chapter_tab, talk_tab, map_tab, chapter_setup, toolbar, added_content
 
 # ---- Clean slate ----
 def blank_scripts(text, opening, ending):
@@ -180,7 +180,7 @@ def wipe_chapters():
     if extras.exists():
         for old in extras.glob("Chapter*.asm"):
             old.unlink()
-        (extras / "_Installer.asm").write_text("", encoding="utf-8")
+        added_content.write_installer()  # quote files stay included
     chapter_tab.chapter[0] = before
     chapter_tab.forget_names()
     map_tab.drawn.clear()

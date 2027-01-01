@@ -2,12 +2,17 @@
 from PIL import Image
 from tkinter import filedialog
 from tkinter import messagebox
+from tkinter import simpledialog
 from tkinter import ttk
 import csv
 import re
 import sys
 import tkinter as tk
 from . import core, people_tab, battle_art, portrait_art
+from ._later import later
+# defined further on; only used once the program is running
+grouping = later("grouping")
+talk_tab = later("talk_tab")
 
 # ---- Replace a character ----
 name_file = core.project / "text_menus/UnitNames.asm"
@@ -32,9 +37,7 @@ def replace_character(target, shown, model, image, angry=""):
     if shown and (len(shown) > 14 or '"' in shown):
         raise ValueError("The in-game name can be up to 14 characters, without quotes.")
     writes = {}
-    if shown and shown != shown_names().get(target):
-        portrait_art.check_room(len(portrait_art.to_menu(shown)) + 3)
-    else:
+    if shown == shown_names().get(target):
         shown = ""
     if shown:
         text = name_file.read_text(encoding="utf-8")
@@ -42,12 +45,17 @@ def replace_character(target, shown, model, image, angry=""):
         if len(place) != len(core.chars) + 1:
             raise ValueError("The name list and character table are out of step, so nothing was changed.")
         spot = place[list(core.chars).index(target) + 1]
-        label = f"menutextUnitRep{target}Name"
+        # a name the editor already added for this character is rewritten in place
+        own = (f"menutextUnitNew{target}Name", f"menutextUnitRep{target}Name")
+        label = spot[1] if spot[1] in own else own[1]
         written = portrait_art.to_menu(shown)
         line = f'\t\t{label}\n\t\t\t.text "{written + " " * (len(written) % 2)}\\n"'
         text = text[:spot.start(1)] + label + text[spot.end(1):]
-        existing = re.compile(rf'\t\t{label}\n\t\t\t\.text ".*"')
-        if existing.search(text):
+        existing = re.compile(rf'\t\t{label}\n\t\t\t\.text "(.*?)(?:\\n)?"')
+        old = existing.search(text)
+        size = len(written) + len(written) % 2
+        portrait_art.check_room(size - len(old[1]) if old else size + 2)  # only the extra bytes
+        if old:
             text = existing.sub(lambda m: line, text)
         else:
             text = portrait_art.insert(text, ".endsection UnitNameTextSection", line + "\n")
@@ -81,6 +89,7 @@ def replace_character(target, shown, model, image, angry=""):
     if shown and place_names():
         check_names()
     label_row(target)
+    grouping.regroup()  # the new name may change its group and whether the search shows it
     people_tab.tree.selection_set(target)
     people_tab.tree.see(target)
     people_tab.show()
@@ -119,6 +128,25 @@ def replace_dialog(target):
         else:
             win.destroy()
     ttk.Button(win, text="Replace", command=ok).grid(row=5, column=0, columnspan=2, pady=8)
+
+def rename_character():
+    """Change only the in-game name; stats, portrait and battle looks stay."""
+    target = people_tab.current[0]
+    if not target:
+        messagebox.showinfo("Rename character", "Select a character first.")
+        return
+    old = shown_names().get(target, target)
+    new = simpledialog.askstring("Rename character", f"New in-game name for {target}:",
+                                 initialvalue=old, parent=core.root)
+    if new is None or new.strip() in ("", old):
+        return
+    try:
+        replace_character(target, new.strip(), "", "")
+    except Exception as error:
+        messagebox.showerror("Not renamed", str(error))
+        return
+    talk_tab.find_speakers()
+    battle_art.show_look()
 
 # The map pop-up only draws the first 320 letter tiles. The font builder hands tiles out in the order
 # words are listed, so names added here go at the start of the name list.
@@ -216,5 +244,6 @@ if place_names():
     check_names()
 for each in core.chars:
     label_row(each)
+ttk.Button(people_tab.cbar, text="Rename character", command=rename_character).pack(side="left", padx=(0, 6))
 ttk.Button(people_tab.cbar, text="Replace character",
            command=lambda: core.pick(core.chars, lambda n: core.face(core.pid_of(n)), replace_dialog)).pack(side="left", padx=(0, 6))

@@ -73,7 +73,7 @@ def reorder_chapters(order):
         build_text += f'\n* = ${0x5A0000 + i * 0x1000:06X}\n.logical ${address:06X}\n.binary "maps/{stem}.bin"\n.here\n'
 
     # death quotes and other dialogue tables refer to chapters by name
-    for path in list((core.project / "tables/DIALOGUE").glob("*.csv")) + [core.project / "custom/DeathQuotes.asm", core.project / "custom/Escapes.asm"]:
+    for path in list((core.project / "tables/DIALOGUE").glob("*.csv")) + [core.project / "custom/DeathQuotes.asm", core.project / "custom/BattleQuotes.asm", core.project / "custom/Escapes.asm"]:
         if path.exists() and rename_(read(path)) != read(path):
             out[path] = rename_(read(path))
 
