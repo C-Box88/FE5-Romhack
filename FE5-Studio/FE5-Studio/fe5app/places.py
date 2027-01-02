@@ -3,7 +3,7 @@ from tkinter import messagebox
 from tkinter import ttk
 import re
 import tkinter as tk
-from . import core, naming, chapter_tab, talk_tab, map_tab, added_content, flow_tab
+from . import core, people_tab, naming, chapter_tab, talk_tab, map_tab, added_content, flow_tab
 from ._later import later
 # defined further on; only used once the program is running
 unit_info = later("unit_info")
@@ -422,11 +422,53 @@ def sync_raids():
         chapter_tab.dirty["events"] = True
         step_editor.save_events()
 
+def player_only(lines_):
+    """Add the missing Player phase check to house visits that Studio wrote. Returns True if any changed."""
+    a, b = location_range(lines_)
+    missing, start = [], None
+    for i in range(a, b):
+        t = lines_[i].split(";")[0].strip()
+        if re.match(r"EVENT \w+, PlaceEvent", t):
+            start, body = i, []
+        elif t == "END_DEFINITION" and start is not None:
+            text = " ".join(body)
+            if "macroECCheckCoordinates" in text and "wCurrentPhase" not in text:
+                missing.append(i)
+            start = None
+        elif start is not None:
+            body.append(t)
+    for i in reversed(missing):
+        lines_.insert(i, "            CMP_WORD wCurrentPhase, Player")
+    return bool(missing)
+
+def gold_steps(amount):
+    return [f"STORE_WORD wEventEngineParameter1, {amount}", "CALL_ASM_LOOP rlASMCAddGoldShortSilent"]
+
+def fix_gold(lines_):
+    """Earlier versions wrote a gold command that the build files do not define. Returns True if any changed."""
+    changed = False
+    for i in reversed(range(len(lines_))):
+        if m := re.match(r"(\s*)macroASMCAddGoldWord (\d+)", lines_[i]):
+            lines_[i:i + 1] = [m[1] + step for step in gold_steps(m[2])]
+            changed = True
+    return changed
+
+def repair_house_visits():
+    """Fix houses saved by earlier versions: raiders could empty them, and gold did not build."""
+    for path in chapter_tab.files:
+        lines_ = path.read_text(encoding="utf-8").split("\n")
+        if player_only(lines_) | fix_gold(lines_):
+            people_tab.backup(path)
+            path.write_text("\n".join(lines_), encoding="utf-8")
+
+repair_house_visits()
+
 def read_rules(kind, where):
     """What each visitor gets now, and whether the script does anything this editor cannot keep."""
     rules, unusual = [], False
     known = ("macroItemHouse", "macroDialogue", "DIALOGUE", "YIELD", "macroASMCActiveUnit", "macroGiveActiveUnitItem",
-             "macroASMCAddGoldWord", "macroASMCSingleTileChangeByCoords")
+             "STORE_WORD wEventEngineParameter1",
+             "CALL_ASM_LOOP rlASMCAddGoldShortSilent", "macroASMCSingleTileChangeByCoords")
     raids = raids_at(kind, where)
     for label, a, b, flag, who in [e for e in place_events(kind, where) if e not in raids]:
         rule = {"who": who, "talk": None, "item": None, "gold": 0}
@@ -439,7 +481,7 @@ def read_rules(kind, where):
                 rule["talk"] = m[1]
             if m := re.match(r"macroItemHouse \w+, (\w+)", t) or re.match(r"macroGiveActiveUnitItem (\w+)", t):
                 rule["item"] = m[1]
-            if m := re.match(r"macroASMCAddGoldWord (\d+)", t):
+            if m := re.match(r"STORE_WORD wEventEngineParameter1, (\d+)", t):
                 rule["gold"] = int(m[1])
         rules.append(rule)
     if kind == "chest":
@@ -462,7 +504,8 @@ def write_rules(kind, where, rules, raid=False):
     x, y = where
     old = place_events(kind, where)
     raids = raids_at(kind, where)
-    flag = next((e[3] for e in old if e not in raids and e[3] != "FlagAlwaysZero"), None)
+    # a house that only talks has no flag of its own, so keep sharing the raid's
+    flag = next((e[3] for e in [e for e in old if e not in raids] + raids if e[3] != "FlagAlwaysZero"), None)
     if raid and raids and rules:  # keep the raid that is already there, as it is
         old = [e for e in old if e not in raids]
     stale = {label for label, *_ in old if label.startswith("PlaceEvent")}
@@ -493,7 +536,8 @@ def write_rules(kind, where, rules, raid=False):
         if not reward:
             definitions_ += [f"            TEST_FLAG_UNSET {flag}"]
         if kind == "house":
-            definitions_ += [f"            macroECCheckCoordinates [{x}, {y}]"]
+            definitions_ += [f"            macroECCheckCoordinates [{x}, {y}]",
+                             "            CMP_WORD wCurrentPhase, Player"]  # or a raider would get the reward
         else:
             definitions_ += [f"            CMP_BYTE wCursorXCoord, {x}", f"            CMP_BYTE wCursorYCoord, {y}"]
         if rule["who"]:
@@ -508,7 +552,7 @@ def write_rules(kind, where, rules, raid=False):
             body += ["macroASMCActiveUnitSetUnitState UnitStateHidden", f"macroGiveActiveUnitItem {rule['item']}",
                      "macroASMCActiveUnitUnsetUnitState UnitStateHidden"]
         if rule["gold"]:
-            body.append(f"macroASMCAddGoldWord {rule['gold']}")
+            body += gold_steps(rule["gold"])
         if kind == "house" and reward:
             body.append(f"macroASMCSingleTileChangeByCoords [{x}, {y}], $03F0")
         scripts += [label] + ["          " + l for l in body] + ["        END2", ""]
