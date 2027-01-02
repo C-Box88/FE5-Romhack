@@ -331,9 +331,13 @@ def face_for(who, scale=1):
     number_ = number_for(who)
     return core.face(list(core.portraits)[number_], scale) if 0 <= number_ < len(core.portraits) else None
 
+backdrop, after_show = [None], []  # filled in by backgrounds.py
+
 def draw_stage(n):
     """Preview the two portraits and text boxes at this line."""
     scene_.delete("all")
+    if backdrop[0]:
+        scene_.create_image(0, 0, image=backdrop[0], anchor="nw")
     if n is None:
         return
     _, seated, said = stage_before(n)
@@ -511,6 +515,8 @@ def show_talk(_=None, select=0):
         talk.selection_set(select)
         talk.see(select)
         pick_line()
+    for hook in after_show:
+        hook()
 
 def pick_line(_=None):
     if not talk.curselection():

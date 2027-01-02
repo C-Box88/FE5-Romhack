@@ -55,7 +55,7 @@ def room_left():
             continue
         def size(text):
             code = [l.split(";")[0].strip() for l in text.split("\n")]
-            return sum(16 if re.match(r"UNIT\s+\w", l) else 2 if l.startswith(".byte [") else 4 for l in code if l and l not in ("YIELD", "WAIT_MOVE")) + sum(
+            return sum(28 if l.startswith("macroDialogueWithBG") else 16 if re.match(r"UNIT\s+\w", l) else 2 if l.startswith(".byte [") else 4 for l in code if l and l not in ("YIELD", "WAIT_MOVE")) + sum(
                 1 for l in code if l in ("YIELD", "WAIT_MOVE"))
         now = "\n".join(split_extra(chapter_tab.lines)[0]) if current_ else f.read_text(encoding="utf-8")
         used += size(now) - size((saved if saved.exists() else f).read_text(encoding="utf-8"))

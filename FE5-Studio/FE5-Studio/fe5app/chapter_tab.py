@@ -199,10 +199,11 @@ def pretty(line):
     if m:
         kind = "Music" if m[1] == "SET_MUSIC" else "Sound"
         return f"{kind}: {names.get(m[1] + m[2], 'unnamed ' + m[2])}"
-    if m := re.match(r"\s*DIALOGUE (\w+)", line):
+    if m := re.match(r"\s*(?:DIALOGUE|macroDialogueWithBG) (\w+)(?:\s*,\s*(\d+))?", line):
+        on = f" on background {m[2]}" if m[2] else ""
         for key, at in talk_tab.talks.items():
             if talk_tab.words[at].strip() == m[1]:
-                return f"Say: {own_name(m[1])}" if own_name(m[1]) else f'Say: "{flow_tab.first_words(key)[:44]}"'
+                return f"Say{on}: {own_name(m[1])}" if own_name(m[1]) else f'Say{on}: "{flow_tab.first_words(key)[:44]}"'
     return re.sub(r"(?<![\w.])[A-Z]\w*", lambda w: known.get(w[0], w[0]), line.strip())
 
 def target_of(line):

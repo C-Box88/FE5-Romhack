@@ -265,6 +265,8 @@ def draw_features():
     feature_marks.clear()
     for kind, (x, y), label in features():
         letter, color = BADGE[kind]
+        if kind == "shop" and "Armory" in label:
+            letter = "A"
         if kind == "start":
             letter = label  # its place in the deployment order
         wrong = terrain_missing(kind, (x, y)) is not None
@@ -297,8 +299,17 @@ def original_tile(kind):
     return (data[at] | data[at + 1] << 8) // 8
 
 def terrain_missing(kind, where):
-    """The tile to paint if this spot lacks the terrain the game needs, else None."""
-    if kind in ("escape", "start"):  # any tile a unit can stand on
+    """The tile to paint if this spot lacks the terrain the game needs, else None.
+    -1 means the tileset has no suitable tile."""
+    if kind == "shop":
+        need = ARMORY_TERRAIN if is_armory(where) else VENDOR_TERRAIN
+        table_, i = map_tab.chapter_row()
+        terrain = map_tab.unpack(int(table_[i][2].strip("$"), 16))[8192:]
+        w, h, ids = map_tab.current_ids()
+        if where[0] < w and where[1] < h and terrain[ids[where[1] * w + where[0]]] == need:
+            return None
+        return next((n for n, t in enumerate(terrain[:1024]) if t == need), -1)
+    if kind in ("escape", "start"):
         return None
     wanted_tile = original_tile(kind)
     if wanted_tile is None:
@@ -311,7 +322,9 @@ def terrain_missing(kind, where):
     return wanted_tile
 
 def tile_help(kind, tile):
-    name = {"gate": "gate", "house": "house door", "shop": "shop", "door": "door", "chest": "chest"}[kind]
+    name = {"gate": "gate", "house": "house door", "shop": "shop", "armory": "armory", "door": "door", "chest": "chest"}[kind]
+    if tile < 0:
+        return f"Red outline: this tileset has no {name} tile, so the {name} may not work here."
     return (f"Red outline: the game needs a {name} tile here. Paint it in Tiled: "
             f"tileset row {tile // 32 + 1}, column {tile % 32 + 1}.")
 
@@ -345,20 +358,39 @@ def move_feature(kind, old, new):
     if kind == "house":
         sync_raids()
 
-def add_shop(x, y):
-    if list(shop_lines()):
-        messagebox.showinfo("Add shop", "This chapter has one shop. Drag it where you want it.")
+# an armory and a shop are the same kind of event; the label and the map tile tell them apart
+STOCK_FOR = {"_Vendor": "Vulnerary", "_Armory": "IronSword, IronLance, IronAxe, IronBow"}
+ARMORY_TERRAIN, VENDOR_TERRAIN = 26, 27
+
+def is_armory(where):
+    return any("Armory" in label and w == where for _, label, w in shop_lines())
+
+def add_shop(x, y, name="_Vendor"):
+    title = "armory" if name == "_Armory" else "shop"
+    if any(label == name for _, label, _ in shop_lines()):
+        messagebox.showinfo(f"Add {title}", f"This chapter already has its {title}. Drag it where you want it.")
         return
-    name = next((m[1] for l in chapter_setup.original_text(chapter_tab.files[chapter_tab.chapter[0]]).split("\n")
-                 if (m := re.match(r"\s*macroECShop (\w+\.\w+)", l))), None)
-    at = next((i for i, l in enumerate(chapter_tab.lines) if l.strip().startswith("_ShopEventDefinitions")), None)
-    if not name or at is None:
-        messagebox.showinfo("Add shop", "This chapter never had a shop, so one cannot be added.")
+    if any(where == (x, y) for _, where, _ in features()):
+        messagebox.showinfo(f"Add {title}", "Something is already on that tile.")
         return
-    chapter_tab.lines.insert(at + 1, "          macroECShop " + name)
-    i, _, old = next(shop_lines())
-    chapter_tab.lines[i] = re.sub("SHOP " + XY, f"SHOP [{x}, {y}]", chapter_tab.lines[i])
+    lines_ = chapter_tab.lines
+    stem = chapter_tab.files[chapter_tab.chapter[0]].stem
+    at = next((i for i, l in enumerate(lines_) if l.strip().startswith("_ShopEventDefinitions")), None)
+    end = next((i for i, l in enumerate(lines_) if re.match(r"\s*\.endsection\s+\w+DataSection", l)), None)
+    if at is None or end is None:
+        messagebox.showinfo(f"Add {title}", f"This chapter is laid out differently, so the {title} cannot be added.")
+        return
+    block = next((i for i, l in enumerate(lines_) if re.match(rf"\s*{name}\b", l)), None)
+    stock = None if block is None else next((i for i in range(block, min(block + 3, len(lines_))) if re.search("SHOP " + XY, lines_[i])), None)
+    if stock is None:  # this chapter never had one, so give it its own stock list
+        lines_[end:end] = [f"        {name}", f"          SHOP [{x}, {y}], [{STOCK_FOR[name]}]", ""]
+    else:
+        lines_[stock] = re.sub("SHOP " + XY, f"SHOP [{x}, {y}]", lines_[stock])
+    lines_.insert(at + 1, f"          macroECShop event{stem}Data.{name}")
     features_changed()
+    tile = terrain_missing("shop", (x, y))
+    if tile is not None:
+        map_tab.info.set(tile_help("armory" if name == "_Armory" else "shop", tile))
 
 # ---- Houses, chests and shops: who gets what ----
 ANY = "Any unit"
