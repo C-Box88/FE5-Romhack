@@ -12,6 +12,7 @@ map_tab = later("map_tab")
 added_content = later("added_content")
 flow_tab = later("flow_tab")
 step_editor = later("step_editor")
+gaiden = later("gaiden")
 
 epage = ttk.Frame(core.tabs, padding=8)
 core.tabs.add(epage, text="Chapters")
@@ -263,6 +264,8 @@ def load_chapter(n):
     scan()
     talk_tab.load_dialogue()
     show_tab()
+    if hasattr(gaiden, "show_state"):
+        gaiden.show_state()
 
 def choose_chapter(_=None):
     if not chapter_list.curselection():

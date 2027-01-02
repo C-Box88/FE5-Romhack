@@ -13,7 +13,7 @@ from ._later import later
 people_tab = later("people_tab")
 naming = later("naming")
 
-VERSION = "0.49.0"
+VERSION = "0.50.0"
 CONFIG = Path.home() / ".fe5studio.json"
 try:
     cfg = json.loads(CONFIG.read_text())

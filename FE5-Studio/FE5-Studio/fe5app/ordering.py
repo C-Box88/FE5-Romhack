@@ -4,7 +4,7 @@ from tkinter import ttk
 import csv
 import re
 import tkinter as tk
-from . import core, people_tab, chapter_tab, map_tab, added_content, chapter_setup, wipe
+from . import core, people_tab, chapter_tab, map_tab, added_content, chapter_setup, wipe, gaiden
 
 # ---- Chapter order ----
 # Slot names (Chapter01, Chapter02x, ...) stay where they are because the game counts by them.
@@ -34,6 +34,8 @@ def reorder_chapters(order):
                 out[target] = source.read_bytes()
             else:
                 out[target] = rename_(read(source))
+                if end == ".event":
+                    out[target] = gaiden.for_slot(out[target], gaiden.has_gaiden(new))
                 if end in ("Dialogue.asm", "Talk.asm"):
                     for label in re.findall(r"(?m)^(dialogue\w+)", read(source)):
                         if not label.endswith("Title") and rename_(label) != label:
