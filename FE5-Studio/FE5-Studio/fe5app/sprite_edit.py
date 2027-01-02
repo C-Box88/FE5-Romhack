@@ -183,18 +183,30 @@ def edit_sprite():
         path = filedialog.askopenfilename(parent=win, filetypes=[("PNG", "*.png")])
         if not path:
             return
-        img = Image.open(path).convert("RGB")
+        img = Image.open(path)
+        # a Battle Splicer file says which color slot each pixel uses, and what the slots now hold
+        spliced = img.mode == "P" and "fe5splicer" in img.info
         if img.size != (128, len(art["raw"]) // 512 * 8):
             messagebox.showerror("Import", "Edit a copy of the exported sheet and keep its size.", parent=win)
             return
         remember()
-        near = {}
-        for y in range(img.height):
-            for x in range(128):
-                c = img.getpixel((x, y))
-                if c not in near:
-                    near[c] = min(range(16), key=lambda i: sum((a - b) ** 2 for a, b in zip(c, shade(i))))
-                set_pixel(x, y, near[c])
+        if spliced:
+            flat = img.getpalette()
+            for i in range(1, len(flat) // 3):
+                new = tuple(flat[i * 3:i * 3 + 3])
+                if i < 16 and new != colors[i]:
+                    colors[i] = portrait_art.snap(new)
+            for k, value in enumerate(img.getdata()):
+                set_pixel(k % 128, k // 128, value & 15)
+        else:
+            img = img.convert("RGB")
+            near = {}
+            for y in range(img.height):
+                for x in range(128):
+                    c = img.getpixel((x, y))
+                    if c not in near:
+                        near[c] = min(range(16), key=lambda i: sum((a - b) ** 2 for a, b in zip(c, shade(i))))
+                    set_pixel(x, y, near[c])
         draw()
 
     def sharers():
