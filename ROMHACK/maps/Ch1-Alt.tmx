@@ -10,9 +10,9 @@
   <image source="../../Community Tools/FE5Tools-main/Tilesets/map_09.bmp" width="512" height="512"/>
  </tileset>
  <tileset firstgid="3073" name="map_00" tilewidth="16" tileheight="16" tilecount="1024" columns="32">
-  <image source="../../Community Tools/FE5Tools-main/Tilesets/map_09.bmp" width="512" height="512"/>
+  <image source="../../Community Tools/FE5Tools-main/Tilesets/map_00.bmp" width="512" height="512"/>
  </tileset>
- <layer id="1" name="Main" width="18" height="16">
+ <layer id="1" name="Tile Layer 1" width="18" height="16">
   <data encoding="csv">
 2726,2421,2160,2177,2709,2706,3037,2708,2777,2708,2778,2743,2708,2935,2706,2805,2806,2706,
 2449,2451,2320,2242,2117,2775,2708,2935,2708,2778,2534,2709,2706,2708,2777,2710,2709,2708,

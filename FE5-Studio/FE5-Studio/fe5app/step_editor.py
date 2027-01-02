@@ -24,11 +24,16 @@ CAMERA_OFFSET = {"SCROLL_CAMERA_COORDS": 7, "SET_CAMERA_POSITION": 8}
 def view_corner(x, y, offset, w, h):
     return max(0, min(x - offset, w - 16)), max(0, min(y - offset, h - 14))
 
+def view_image():
+    table_, i = map_tab.chapter_row()
+    return map_tab.render(table_[i], map_tab.map_bytes(table_[i]))
+
+hooks = []      # other editors that can open a step: each takes (index, text)
+
 def pick_view(x, y, offset, done):
     """A map window with a draggable camera view; done gets the new coordinates."""
     try:
-        table_, i = map_tab.chapter_row()
-        img, w, h = map_tab.render(table_[i], map_tab.map_bytes(table_[i]))
+        img, w, h = view_image()
     except Exception as error:
         messagebox.showerror("Camera", f"This map cannot be drawn: {error}")
         return
@@ -84,6 +89,8 @@ def edit(_=None):
     if i is None:
         return
     text = chapter_tab.lines[chapter_tab.span[0] + i].strip()
+    if any(hook(i, text) for hook in hooks):
+        return
     sound = re.match(r"(SET_MUSIC|PLAY_SOUND_FORCED)\s+(\$\w+)", text)
     move = re.match(r"MOVE_CHAR\s+(\w+),\s*\[(\d+),\s*(\d+)\](.*)", text)
     unit = re.match(chapter_tab.UNIT, text)

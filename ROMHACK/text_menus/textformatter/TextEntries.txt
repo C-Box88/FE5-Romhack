@@ -63,6 +63,22 @@ Cond
 
 
 //NAMES-----------------------------
+//FE5 Studio names
+Johnson
+Holly
+Bertoli
+Quinn
+(Marissa
+Vince
+Garran
+Cea
+Seguestus
+Allora
+Val
+Jory
+Turson
+I[mani
+//FE5 Studio names end
 
 Supply
 Leif
@@ -1339,3 +1355,17 @@ Halvan
 Holly
 Martin
 Bertoli
+Johnson
+Quinn
+Marissa
+Vince
+(Marissa
+August
+Cea
+Seguestus
+Allora
+Val
+Garran
+Jory
+Turson
+I[mani

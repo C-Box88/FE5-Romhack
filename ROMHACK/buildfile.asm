@@ -782,10 +782,8 @@ DSizeEnds		     := []
 
     startData
 
-      aBattleQuoteTable   .include "tables/DIALOGUE/BattleQuoteTable.casm"
-        .word 0
-      aDeathQuoteTable    .include "tables/DIALOGUE/DeathQuoteTable.casm"
-        .word 0
+      .fill 450  ; aBattleQuoteTable moved
+      .fill 919  ; aDeathQuoteTable moved
       aReleaseQuoteTable  .include "tables/DIALOGUE/ReleaseQuoteTable.casm"
         .word 0
       aRetreatQuoteTable  .include "tables/DIALOGUE/RetreatQuoteTable.casm"
@@ -1707,12 +1705,32 @@ DSizeEnds		     := []
 
  .include "SizeHelpersEnd.h"
 
+* = $5C8000
+.logical $398000
+.include "custom/_Installer.asm"
+.here
+
+* = $5D0000
+.logical $3A8000
+.binary "graphics/custom_tilesets/3A8000.bin"
+.here
+
+* = $5D5800
+.logical $3AD800
+.binary "graphics/custom_tilesets/3AD800.bin"
+.here
+
+* = $5A4000
+.logical $34C000
+.binary "maps/Chapter03.bin"
+.here
+
 * = $5A1000
 .logical $349000
 .binary "maps/Chapter01.bin"
 .here
 
-* = $5C8000
-.logical $398000
-.include "custom/_Installer.asm"
+* = $5A2000
+.logical $34A000
+.binary "maps/Chapter02.bin"
 .here

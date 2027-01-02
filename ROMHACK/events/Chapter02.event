@@ -3,13 +3,15 @@
   WARNINGS :?= "None"
 .endweak
 
-GUARD_FE5_CHAPTER02 :?= false
-.if (!GUARD_FE5_CHAPTER02)
-  GUARD_FE5_CHAPTER02 := true
+GUARD_FE5_CHAPTER03 :?= false
+.if (!GUARD_FE5_CHAPTER03)
+  GUARD_FE5_CHAPTER03 := true
 
   ; Definitions
 
     .weak
+
+      rlEventEngineCancelFading :?= address($8C8461)
 
     .endweak
 
@@ -17,406 +19,432 @@ GUARD_FE5_CHAPTER02 :?= false
 
     .section Chapter02EventsSection
 
-      eventChapter02Events ; 99/81B4
+      eventChapter02Events ; 8C/E435
 
         ; Flag definitions
 
+          _FlagLobosBattleQuote     = enum.enum($06)
+
           ; TODO: map installer definitions
 
-          _FlagBucksBattleQuote = enum.enum($05)
+          _FlagDoor1                = enum.enum($21)
+          _FlagDoor2                = enum.enum()
+          _FlagDoor3                = enum.enum()
+          _FlagDoor4                = enum.enum()
+          _FlagDoor5                = enum.enum()
+          _FlagDoor6                = enum.enum()
+          _FlagDoor7                = enum.enum()
+          _FlagChest1               = enum.enum()
+          _FlagChest2               = enum.enum()
+          _FlagRomeoHouseDestroy    = enum.enum()
+          _FlagCairpreHouseDestroy  = enum.enum()
+          _FlagLucciaHouseDestroy   = enum.enum()
+          _FlagJubelHouseDestroy    = enum.enum()
+          _FlagCairpreHouseVisit    = enum.enum()
+          _FlagLucciaHouseVisit     = enum.enum()
+          _FlagRomeoHouseVisit      = enum.enum()
+          _FlagJubelHouseVisit      = enum.enum()
+          _FlagDoor8                = enum.enum()
+          _FlagDoor9                = enum.enum()
+          _FlagAdded1 = enum.enum()
+          _FlagAdded2 = enum.enum()
+          _FlagAdded3 = enum.enum()
+          _FlagAdded4 = enum.enum()
+          _FlagAdded5 = enum.enum()
+          _FlagAdded6 = enum.enum()
+          _FlagAdded7 = enum.enum()
 
-          _FlagVillageAttacked = enum.enum($0A)
-
-          _FlagOpeningHouseDestroy   = enum.enum($21)
-          _FlagRonanHouseDestroy     = enum.enum()
-          _FlagSpeedRingHouseDestroy = enum.enum()
-          _FlagVulneraryHouseDestroy = enum.enum()
-          _FlagRonanHouseVisit       = enum.enum()
-          _FlagSpeedRingHouseVisit   = enum.enum()
-          _FlagVulneraryHouseVisit   = enum.enum()
-
-        _OpeningEventDefinitions ; 99/81B4
+        _OpeningEventDefinitions ; 8C/E435
           EVENT FlagAlwaysZero, _OpeningEvent
             CMP_WORD wCurrentTurn, 0
           END_DEFINITION
         END_DEFINITION_ARRAY
 
-        _TurnEventDefinitions ; 99/81C1
-          EVENT FlagBossDeath, eventMapDeathQuoteDummyEvent
-            CHECK_IF_BOSS_DEAD Bucks
-            CMP_WORD wCurrentPhase, Enemy
+        _TurnEventDefinitions ; 8C/E442
+          EVENT FlagAlliedDeath, eventMapDeathQuoteDummyEvent
+            TEST_FLAG_SET FlagPlayerDeath
           END_DEFINITION
-          EVENT FlagAlwaysZero, _BottomPirateReinforcements
+          EVENT _FlagAdded6, PlaceEventChapter02T2
+            CMP_WORD wCurrentTurn, 5
+            CMP_WORD wCurrentPhase, Player
+          END_DEFINITION
+          EVENT _FlagAdded7, PlaceEventChapter02T1
             CMP_WORD wCurrentTurn, 3
-            CMP_WORD wCurrentPhase, Enemy
-            TEST_FLAG_UNSET FlagBossDeath
-          END_DEFINITION
-          EVENT FlagAlwaysZero, _MiddlePirateReinforcements
-            CMP_WORD wCurrentTurn, 6
-            CMP_WORD wCurrentPhase, Enemy
-            TEST_FLAG_UNSET FlagBossDeath
-          END_DEFINITION
-          EVENT FlagAlwaysZero, _TopPirateReinforcements
-            CMP_WORD wCurrentTurn, 8
-            CMP_WORD wCurrentPhase, Enemy
-            TEST_FLAG_UNSET FlagBossDeath
+            CMP_WORD wCurrentPhase, Player
           END_DEFINITION
         END_DEFINITION_ARRAY
 
-        _TalkEventDefinitions ; 99/820A
+        _TalkEventDefinitions ; 8C/E4AE
         END_DEFINITION_ARRAY
 
-        _LocationEventDefinitions ; 99/820C
-          EVENT _FlagRonanHouseDestroy, _RonanHouseDestroy
-            macroECCheckCoordinates [8, 10]
-            CMP_WORD wCurrentPhase, Enemy
-          END_DEFINITION
-          EVENT _FlagRonanHouseVisit, _RonanHouseVisit
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [8, 10]
-            TEST_FLAG_UNSET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT FlagAlwaysZero, _RonanHouseVisitVillageAttacked
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [8, 10]
-            TEST_FLAG_SET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT _FlagSpeedRingHouseDestroy, _SpeedRingHouseDestroy
-            macroECCheckCoordinates [16, 13]
-            CMP_WORD wCurrentPhase, Enemy
-          END_DEFINITION
-          EVENT _FlagSpeedRingHouseVisit, _SpeedRingHouseVisit
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [16, 13]
-            TEST_FLAG_UNSET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT FlagAlwaysZero, _SpeedRingHouseVisitVillageAttacked
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [16, 13]
-            TEST_FLAG_SET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT _FlagVulneraryHouseDestroy, _VulneraryHouseDestroy
-            macroECCheckCoordinates [10, 20]
-            CMP_WORD wCurrentPhase, Enemy
-          END_DEFINITION
-          EVENT _FlagVulneraryHouseVisit, _VulneraryHouseVisit
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [10, 20]
-            TEST_FLAG_UNSET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT FlagAlwaysZero, _VulneraryHouseVisitVillageAttacked
-            CMP_WORD wCurrentPhase, Player
-            macroECCheckCoordinates [10, 20]
-            TEST_FLAG_SET _FlagVillageAttacked
-          END_DEFINITION
-          EVENT _FlagOpeningHouseDestroy, _OpeningHouseDestroy
-            macroECCheckCoordinates [17, 19]
-            CMP_WORD wCurrentPhase, Player
-          END_DEFINITION
+        _LocationEventDefinitions ; 8C/E4B0
           EVENT FlagAlwaysZero, _EndingEvent
-            macroECCheckCoordinates [9, 3]
+            macroECCheckCoordinates [11, 20]
+            CMP_WORD wCurrentPhase, Player
+            CMP_WORD aSelectedCharacterBuffer.Character, Leif
+          END_DEFINITION
+          EVENT _FlagAdded1, PlaceEventChapter02N2
+            macroECCheckCoordinates [11, 15]
+            CMP_WORD wCurrentPhase, Enemy
+          END_DEFINITION
+          EVENT _FlagAdded2, PlaceEventChapter02N4
+            macroECCheckCoordinates [17, 12]
+            CMP_WORD wCurrentPhase, Enemy
+          END_DEFINITION
+          EVENT _FlagAdded4, PlaceEventChapter02N7
+            macroECCheckCoordinates [17, 20]
+            CMP_WORD wCurrentPhase, Enemy
+          END_DEFINITION
+          EVENT _FlagAdded4, PlaceEventChapter02N6
+            macroECCheckCoordinates [17, 20]
+            CMP_WORD wCurrentPhase, Player
+          END_DEFINITION
+          EVENT _FlagAdded1, PlaceEventChapter02N1
+            macroECCheckCoordinates [11, 15]
+            CMP_WORD wCurrentPhase, Player
+          END_DEFINITION
+          EVENT _FlagAdded2, PlaceEventChapter02N3
+            macroECCheckCoordinates [17, 12]
+            CMP_WORD wCurrentPhase, Player
+          END_DEFINITION
+          EVENT FlagAlwaysZero, PlaceEventChapter02N5
+            TEST_FLAG_UNSET _FlagAdded3
+            macroECCheckCoordinates [17, 16]
             CMP_WORD wCurrentPhase, Player
           END_DEFINITION
         END_DEFINITION_ARRAY
 
-        _BeforeActionEventDefinitions ; 99/8301
+        _BeforeActionEventDefinitions ; 8C/E68A
         END_DEFINITION_ARRAY
 
-        _AfterActionEventDefinitions ; 99/8303
+        _AfterActionEventDefinitions ; 8C/E68C
         END_DEFINITION_ARRAY
 
-        _BattleEventDefinitions ; 99/8305
-          macroECBossQuote _FlagBucksBattleQuote, Bucks
+        _BattleEventDefinitions ; 8C/E68E
         END_DEFINITION_ARRAY
 
-        _ShopEventDefinitions ; 99/830F
+        _ShopEventDefinitions ; 8C/E698
           macroECShop eventChapter02Data._Vendor
         END_DEFINITION_ARRAY
 
-        _RonanHouseVisit ; 99/8324
-          PLAY_SOUND_FORCED $00E0
-          PAUSE_SKIPPABLE 32
+        _Brigand1Reinforcements ; 8C/E6AD
+          SCROLL_CAMERA_ADDRESS eventChapter02Data._Brigand1ReinforcementsCameraCoordinates
           YIELD
 
-          SET_MUSIC $4A
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._Brigand1ReinforcementsGroup1
+          WAIT_MOVE
           YIELD
 
-          DIALOGUE dialogueChapter02RonanHouse
+          YIELD_UNK
+
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._Brigand1ReinforcementsGroup2
+          WAIT_MOVE
+          YIELD
+        END2
+
+        _Brigand2Reinforcements ; 8C/E6C0
+          SCROLL_CAMERA_ADDRESS eventChapter02Data._Brigand2ReinforcementsCameraCoordinates
           YIELD
 
-          macroASMCLoadUnitGroup eventChapter02Data._RonanGroup
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._Brigand2ReinforcementsGroup1
+          WAIT_MOVE
+          YIELD
 
-          macroASMCSingleTileChangeByCoords [8, 10], $03F0
+          YIELD_UNK
+
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._Brigand2ReinforcementsGroup2
+          WAIT_MOVE
+          YIELD
         END2
 
-        _RonanHouseVisitVillageAttacked ; 99/835B
-          macroDialogue dialogueChapter02RonanHouseVillageAttacked
+        _SoldierReinforcements ; 8C/E6D3
+          SCROLL_CAMERA_ADDRESS eventChapter02Data._SoldierReinforcementsCameraCoordinates
+          YIELD
+
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._SoldierReinforcementsGroup
+          WAIT_MOVE
+          YIELD
+
+          YIELD_UNK
         END2
 
-        _SpeedRingHouseVisit ; 99/8364
-          macroItemHouse dialogueChapter02SpeedRingHouse, SpeedRing, [16, 13], $03F0
+        _ArmorReinforcements ; 8C/E6E0
+          SCROLL_CAMERA_ADDRESS eventChapter02Data._ArmorReinforcementsCameraCoordinates
+          YIELD
+
+          LOAD_GROUP_BLOCKABLE eventChapter02Data._ArmorReinforcementsGroup
+          WAIT_MOVE
+          YIELD
+
+          YIELD_UNK
         END2
 
-        _SpeedRingHouseVisitVillageAttacked ; 99/83C7
-          macroDialogue dialogueChapter02SpeedRingHouseVillageAttacked
+        _CairpreHouseOther ; 8C/E6ED
+          macroDialogue dialogueChapter02CairpreHouseOther
         END2
 
-        _VulneraryHouseVisit ; 99/83D0
-          macroItemHouse dialogueChapter02VulneraryHouse, Vulnerary, [10, 20], $03F0
-        END2
-
-        _VulneraryHouseVisitVillageAttacked ; 99/8433
-          macroDialogue dialogueChapter02VulneraryHouseVillageAttacked
-        END2
-
-        _UnusedHouseVisit ; 99/843C
+        _CairpreHouseCairpre ; 8C/E6F6
           PLAY_SOUND_FORCED $00F7
-          EVENT_TEST_FLAG_SET _FlagVillageAttacked
-          JUMP_TRUE +
 
-            DIALOGUE dialogueChapter02VulneraryHouse
-            YIELD
+          CALL_ASM_SKIPPABLE rlASMCClearActiveUnitRescue
 
-            macroASMCActiveUnitSetUnitState UnitStateHidden
+          macroASMCRemoveUnit Cairpre
 
-            macroGiveActiveUnitItem Vulnerary
-
-            macroASMCActiveUnitUnsetUnitState UnitStateHidden
-
-            macroASMCSingleTileChangeByCoords [10, 20], $03F0
-
-            JUMP ++
-
-          +
-            DIALOGUE dialogueChapter02VulneraryHouse
-            YIELD
-
-          +
-        END2
-
-        _OpeningHouseDestroy ; 99/84AC
-          macroDestroyHouseByTileChangeID 0
-        END1
-
-        _UnusedHouseDestroy ; 99/84DB
-          macroDestroyHouseByTileChangeID 0
-        END1
-
-        _RonanHouseDestroy ; 99/850A
-          macroDestroyHouseByTileChangeID 1
-
-          SET_FLAG _FlagVillageAttacked
-          SET_FLAG FlagAlliedDeath
-        END1
-
-        _SpeedRingHouseDestroy ; 99/853D
-          macroDestroyHouseByTileChangeID 2
-
-          SET_FLAG _FlagVillageAttacked
-          SET_FLAG FlagAlliedDeath
-        END1
-
-        _VulneraryHouseDestroy
-          macroDestroyHouseByTileChangeID 3
-
-          SET_FLAG _FlagVillageAttacked
-          SET_FLAG FlagAlliedDeath
-        END1
-
-        _BottomPirateReinforcements ; 99/85A3
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._BottomPirateReinforcementsCameraCoordinates
-          YIELD
-
-          LOAD_GROUP_BLOCKABLE eventChapter02Data._BottomPirateReinforcementsGroup
-          WAIT_MOVE
-
-          YIELD
+          ADD_BYTE $7E4976, 1
           YIELD_UNK
-        END2
-
-        _MiddlePirateReinforcements ; 99/85B0
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._MiddlePirateReinforcementsCameraCoordinates
-          YIELD
-
-          LOAD_GROUP_BLOCKABLE eventChapter02Data._MiddlePirateReinforcementsGroup
-          WAIT_MOVE
-          YIELD
           YIELD_UNK
+
+          DIALOGUE dialogueChapter02CairpreHouseCairpre
+          YIELD
+
+          macroASMCSingleTileChangeByCoords [23, 22], $03F0
+
+          SET_FLAG FlagCairpreSaved
         END2
 
-        _TopPirateReinforcements ; 99/85BD
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._TopPirateReinforcementsCameraCoordinates
-          YIELD
+        _LucciaHouseOther ; 8C/E733
+          macroDialogue dialogueChapter02LucciaHouseOther
+        END2
 
-          LOAD_GROUP_BLOCKABLE eventChapter02Data._TopPirateReinforcementsGroup
-          WAIT_MOVE
-          YIELD
+        _LucciaHouseLuccia ; 8C/E73C
+          PLAY_SOUND_FORCED $00F7
+
+          CALL_ASM_LOOP rlASMCClearActiveUnitRescue
+
+          macroASMCRemoveUnit Luccia
+
+          ADD_BYTE $7E4976, 1
           YIELD_UNK
+          YIELD_UNK
+
+          DIALOGUE dialogueChapter02LucciaHouseLuccia
+          YIELD
+
+          macroASMCActiveUnitSetUnitState UnitStateHidden
+
+          macroGiveActiveUnitItem BaldrsScroll
+
+          macroASMCActiveUnitUnsetUnitState UnitStateHidden
+
+          macroASMCSingleTileChangeByCoords [20, 27], $03F0
         END2
 
-        _OpeningEvent ; 99/85CA
-          macroASMCAllUnitsSetUnitState (UnitStateUnknown1 | UnitStateHidden)
-          macroASMCAllUnitsUnsetUnitState (UnitStateGrayed | UnitStateMovementStar | UnitStateMoved)
+        _RomeoHouseOther ; 8C/E7B8
+          macroDialogue dialogueChapter02RomeoHouseOther
+        END2
 
-          macroLoadPlayerUnitsByStartingPositions
+        _RomeoHouseRomeo ; 8C/E7C1
+          PLAY_SOUND_FORCED $00F7
 
-          SET_CAMERA_POSITION [2, 2]
+          CALL_ASM_LOOP rlASMCClearActiveUnitRescue
 
+          macroASMCRemoveUnit Romeo
+
+          ADD_BYTE $7E4976, 1
+          YIELD_UNK
+          YIELD_UNK
+
+          DIALOGUE dialogueChapter02RomeoHouseRomeo
+          YIELD
+
+          macroASMCActiveUnitSetUnitState UnitStateHidden
+
+          macroGiveActiveUnitItem ShieldRing
+
+          macroASMCActiveUnitUnsetUnitState UnitStateHidden
+
+          macroASMCSingleTileChangeByCoords [20, 22], $03F0
+        END2
+
+        _JubelHouseOther ; 8C/E83D
+          macroDialogue dialogueChapter02JubelHouseOther
+        END2
+
+        _JubelHouseJubel ; 8C/E846
+          PLAY_SOUND_FORCED $00F7
+
+          CALL_ASM_LOOP rlASMCClearActiveUnitRescue
+
+          macroASMCRemoveUnit Jubel
+
+          ADD_BYTE $7E4976, 1
+          YIELD_UNK
+          YIELD_UNK
+
+          DIALOGUE dialogueChapter02JubelHouseJubel
+          YIELD
+
+          SET_FLAG FlagJubelSaved
+
+          macroASMCSingleTileChangeByCoords [23, 27], $03F0
+        END2
+
+        _Door1 ; 8C/E883
+          macroOpenDoorByTileChangeID 0
+        END1
+
+        _Door2 ; 8C/E8AE
+          macroOpenDoorByTileChangeID 1
+        END1
+
+        _Door3 ; 8C/E8D9
+          macroOpenDoorByTileChangeID 2
+        END1
+
+        _Door4 ; 8C/E904
+          macroOpenDoorByTileChangeID 3
+        END1
+
+        _Door5 ; 8C/E92F
+          macroOpenDoorByTileChangeID 4
+        END1
+
+        _Door6 ; 8C/E95A
+          macroOpenDoorByTileChangeID 5
+        END1
+
+        _Door7 ; 8C/E985
+          macroOpenDoorByTileChangeID 6
+        END1
+
+        _Door8 ; 8C/E9B0
+          macroOpenDoorByTileChangeID 13
+        END1
+
+        _Door9 ; 8C/E9DB
+          macroOpenDoorByTileChangeID 14
+        END1
+
+        _RomeoHouseDestroy ; 8C/EA06
+          macroDestroyHouseByTileChangeID 9
+        END1
+
+        _CairpreHouseDestroy ; 8C/EA35
+          macroDestroyHouseByTileChangeID 10
+        END1
+
+        _LucciaHouseDestroy ; 8C/EA64
+          macroDestroyHouseByTileChangeID 11
+        END1
+
+        _JubelHouseDestroy ; 8C/EA93
+          macroDestroyHouseByTileChangeID 12
+        END1
+
+        _PrepGroups ; 8C/EAC2
+        .word 0
+
+        _OpeningEvent ; 8C/EAC4
+          SET_CAMERA_POSITION [11, 8]
           HALT_UNTIL_BYTE_SKIPPABLE bBufferINIDISP, INIDISP_Setting(false, 15)
 
-          PLAY_SOUND_FORCED $00E0
-          PAUSE_SKIPPABLE 32
+          SET_MUSIC $32
           YIELD
 
-          SET_MUSIC $3A
-          YIELD
 
           macroChapterTitlePopup dialogueChapter02Title
 
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._BishopCameraCoordinates
+          macroASMCAllUnitsSetUnitState (UnitStateUnknown1 | UnitStateHidden)
+          macroASMCAllUnitsUnsetUnitState (UnitStateGrayed | UnitStateMovementStar | UnitStateMoved)
+          macroLoadPlayerUnitsByStartingPositions
+
+          DIALOGUE dialogueChapter02Opening1
+          YIELD
+
+          SET_MUSIC $31
+          YIELD
+
+          LOAD_GROUP ExtraGroup1Chapter02
+          WAIT_MOVE
+          YIELD
+          LOAD_GROUP ExtraGroup2Chapter02
+          WAIT_MOVE
+          YIELD
+
+          LOAD_GROUP eventChapter02Data._BossesGroup
+          WAIT_MOVE
           YIELD
 
           LOAD_GROUP eventChapter02Data._BishopGroup
           WAIT_MOVE
           YIELD
 
+          DIALOGUE dialogueChapter02Opening2
+          YIELD
+
+          CALL_ASM_LOOP rlASMCSetLordIndefatigable
+          SET_MUSIC $3A
+          YIELD
+
+          SCROLL_CAMERA_COORDS [11, 17], 4
+          YIELD
+          MOVE_CHAR Seil, [11, 21], 1
           WAIT_MOVE
           YIELD
 
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._BucksCameraCoordinates
+          DIALOGUE dialogueChapter02Custom1
           YIELD
 
-          LOAD_GROUP eventChapter02Data._BucksGroup
+          MOVE_CHAR Seil, [3, 20], 1
           WAIT_MOVE
           YIELD
 
-          WAIT_MOVE
+          SCROLL_CAMERA_COORDS [11, 7], 4
           YIELD
+        END3
 
-          DIALOGUE dialogueChapter02Opening1
-          YIELD
+        _BishopMovestring ; 8C/EC70
+          MS_MOVE_UP
+        MS_END
 
-          macroASMCRemoveUnit FriegeBishop2
+        _RaydrikMovestring1 ; 8C/EC72
+          MS_MOVE_UP
+          MS_MOVE_UP
+          MS_MOVE_LEFT
+          MS_MOVE_LEFT
+          MS_MOVE_LEFT
+          MS_MOVE_UP
+          MS_MOVE_UP
+          MS_MOVE_UP
+          MS_MOVE_LEFT
+          MS_MOVE_LEFT
+          MS_MOVE_UP
+          MS_MOVE_UP
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_UP
+        MS_END
 
-          WAIT_MOVE
-          YIELD
+        _RaydrikMovestring2 ; 8C/EC85
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_RIGHT
+          MS_MOVE_UP
+          MS_MOVE_UP
+          MS_MOVE_UP
+        MS_END
 
-          MOVE_CHAR Bucks, [9, 3], 0
-          WAIT_MOVE
-          YIELD
-
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._HunterCameraCoordinates
-          YIELD
-
-          LOAD_GROUP eventChapter02Data._HunterGroup
-          WAIT_MOVE
-          YIELD
-
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._PirateGroup3CameraCoordinates
-          YIELD
-
-          LOAD_GROUP eventChapter02Data._PirateGroup3
-          WAIT_MOVE
-          YIELD
-
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._PirateGroup2CameraCoordinates
-          YIELD
-
-          LOAD_GROUP eventChapter02Data._PirateGroup2
-          WAIT_MOVE
-          YIELD
-
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._PirateGroup1CameraCoordinates
-          YIELD
-
-          LOAD_GROUP eventChapter02Data._PirateGroup1
-          WAIT_MOVE
-          YIELD
-
-          macroDestroyHouseByTileChangeID 0
-
-          SET_FLAG _FlagOpeningHouseDestroy
-
-          WAIT_MOVE
-          YIELD
-
-          SCROLL_CAMERA_ADDRESS eventChapter02Data._HunterPirateCameraCoordinates
-          YIELD
-
-          LOAD_GROUP eventChapter02Data._HunterPirateGroup
-          WAIT_MOVE
-          YIELD
-
-          WAIT_MOVE
-          YIELD
-
-          PLAY_SOUND_FORCED $00E0
-          PAUSE_SKIPPABLE 32
-          YIELD
-
-          SET_MUSIC $31
-          YIELD
-
-          SCROLL_CAMERA_COORDS [7, 20], 3
-          YIELD
-
-          macroASMCCountAllUnitsUncapturedAlive Eyvel
-          JUMP_FALSE +
-
-            DIALOGUE dialogueChapter02Opening2A
-            YIELD
-
-            JUMP _OpeningEvent_End
-
-          +
-          macroASMCCountAllUnitsUncapturedAlive Finn
-          JUMP_FALSE +
-
-            DIALOGUE dialogueChapter02Opening2B
-            YIELD
-
-            JUMP _OpeningEvent_End
-
-          +
-          DIALOGUE dialogueChapter02Opening2C
-          YIELD
-
-          _OpeningEvent_End
-        END2
-
-        _EndingEvent ; 99/870A
+        _EndingEvent ; 8C/EC8D
           PLAY_SOUND_FORCED $00E0
           PAUSE_SKIPPABLE 16
           YIELD
-
+          
           CALL_ASM_LOOP rlASMCSaveActiveUnitClearHDMA
-
-          PLAY_SOUND_FORCED $00E0
-          PAUSE_SKIPPABLE 32
-          YIELD
-
+          
           SET_MUSIC $41
           YIELD
-
+          
           CALL_ASM_LOOP rlASMCSaveChapterTurncount
-
-          EVENT_TEST_FLAG_SET _FlagVillageAttacked
-          JUMP_FALSE +
-
-            macroDialogueWithBG dialogueChapter02Ending1Regular, 3
-
-            ADD_WORD wCurrentChapter, Chapter03 - Chapter02 - 1
-            YIELD_UNK
-
-            JUMP ++
-
-          +
-            macroDialogueWithBG dialogueChapter02Ending1Gaiden, 3
-
-          +
-          FADE_OUT 1
+          
+          STORE_BYTE bBufferINIDISP, INIDISP_Setting(false, 0)
+          PLAY_SOUND_FORCED $00E7
+          FADE_OUT $01
           YIELD
-
+          
           CALL_ASM_LOOP rlASMCChapterEnd
         END1
 
@@ -424,118 +452,127 @@ GUARD_FE5_CHAPTER02 :?= false
 
     .section Chapter02DataSection
 
-      eventChapter02Data ; B1/F91C
+      eventChapter02Data ; B1/F318
 
-        _BucksCameraCoordinates ; B1/F91C
+        _UnusedCoordinates1 ; B1/F318
+          .byte [11, 11]
+
+        _BossesGroup ; B1/F31A
+          UNIT Bandole, Enemy, [11, 20], [11, 20], Bandole, [IronSword], 5, true, [$01, $03, $00, $80]
+          UNIT BanditHunter, Enemy, [9, 19], [9, 19], Bandole, [IronBow], 5, true, [$00, $03, $00, $80]
+          UNIT BanditHunter, Enemy, [15, 14], [14, 9], Bandole, [IronBow], 3, true, [$00, $03, $00, $80]
+          UNIT BanditHunter, Enemy, [3, 15], [4, 13], Bandole, [IronBow], 3, true, [$00, $03, $00, $80]
+          UNIT BanditBrigand1, Enemy, [10, 10], [12, 10], Bandole, [IronAxe], 5, true, [$00, $03, $00, $80]
+          UNIT BanditBrigand1, Enemy, [20, 17], [19, 14], Bandole, [IronAxe], 3, true, [$02, $08, $00, $80]
+          UNIT Seil, Enemy, [3, 20], [3, 20], Bandole, [IronSword], 5, true, [$01, $03, $00, $80]
+          UNIT LifisCrewMyrmidon, Enemy, [15, 17], [15, 15], Bandole, [IronSword], 1, true, [$00, $03, $00, $80]
+          UNIT LifisCrewMyrmidon, Enemy, [6, 18], [6, 18], Bandole, [IronSword], 2, true, [$00, $03, $00, $80]
+          UNIT BanditBrigand2, Enemy, [19, 21], [19, 21], Bandole, [IronAxe], 5, true, [$02, $08, $00, $80]
+          UNIT BanditBrigand2, Enemy, [9, 15], [10, 10], Bandole, [IronAxe], 5, true, [$00, $00, $00, $80]
+          UNIT BanditBrigand2, Enemy, [5, 15], [5, 15], Bandole, [IronAxe], 5, true, [$01, $03, $00, $80]
+          UNIT BanditBrigand2, Enemy, [7, 15], [5, 11], Bandole, [IronAxe], 5, true, [$01, $03, $00, $80]
+        UNIT
+
+        _EnemyGroup1CameraCoordinates ; B1/F344
+          .byte [13, 8]
+
+        _EnemyGroup1 ; B1/F346
+          UNIT LifisCrewPirate, Enemy, [25, 7], [24, 8], Lobos, [IronAxe], 2, false, [$02, $09, $00, $00]
+          UNIT LifisCrewPirate, Enemy, [25, 8], [24, 9], Lobos, [IronAxe], 2, false, [$02, $09, $00, $00]
+          UNIT LifisCrewPirate, Enemy, [0, 4], [5, 4], Lobos, [IronAxe], 2, false, [$02, $09, $00, $00]
+          UNIT LifisCrewHunter, Enemy, [3, 4], [4, 4], Lobos, [IronBow], 3, false, [$00, $00, $00, $00]
+        UNIT
+
+        _EnemyGroup2CameraCoordinates ; B1/F3D4
+          .byte [17, 14]
+
+        _EnemyGroup2 ; B1/F3D6
+        UNIT
+
+        _EnemyGroup3CameraCoordinates ; B1/F414
+          .byte [8, 10]
+
+        _EnemyGroup3 ; B1/F416
+        UNIT
+
+        _EnemyGroup4CameraCoordinates ; B1/F440
+          .byte [13, 16]
+
+        _EnemyGroup4 ; B1/F442
+        UNIT
+
+        _EnemyGroup5CameraCoordinates ; B1/F480
+          .byte [8, 23]
+
+        _EnemyGroup5 ; B1/F482
+        UNIT
+
+        _SoldierReinforcementsCameraCoordinates ; B1/F4C0
+          .byte [8, 8]
+
+        _SoldierReinforcementsGroup ; B1/F4C2
+        UNIT
+
+        _ArmorReinforcementsCameraCoordinates ; B1/F4D8
+          .byte [17, 8]
+
+        _ArmorReinforcementsGroup ; B1/F4DA
+        UNIT
+
+        _Brigand1ReinforcementsCameraCoordinates ; B1/F4F0
+          .byte [8, 21]
+
+        _Brigand1ReinforcementsGroup1 ; B1/F4F2
+        UNIT
+
+        _Brigand2ReinforcementsCameraCoordinates ; B1/F508
+          .byte [8, 21]
+
+        _Brigand2ReinforcementsGroup1 ; B1/F50A
+        UNIT
+
+        _UnusedCoordinates2 ; B1/F520
+          .byte [13, 8]
+
+        _NPCGroup ; B1/F522
+        UNIT
+
+        _UnusedCoordinates3 ; B1/F574
+          .byte [13, 8]
+
+        _BishopGroup ; B1/F576
+        UNIT
+
+        _UnusedCoordinates4 ; B1/F58C
           .byte [8, 7]
 
-        _BucksGroup ; B1/F91E
-          UNIT Bucks, Enemy, [9, 3], [9, 4], Bucks, [IronAxe, IronBow, Vulnerary], 4, true, [$01, $03, $00, $80]
+        _Brigand2ReinforcementsGroup2 ; B1/F58E
         UNIT
 
-        _HunterCameraCoordinates ; B1/F934
-          .byte [10, 7]
-
-        _HunterGroup ; B1/F936
-          UNIT LifisCrewHunter, Enemy, [9, 3], [10, 4], Bucks, [IronBow, Vulnerary], 3, false, [$02, $08, $00, $00]
-          UNIT LifisCrewHunter, Enemy, [9, 3], [11, 4], Bucks, [IronBow], 3, false, [$02, $08, $00, $00]
-        UNIT
-
-        _TopPirateReinforcementsCameraCoordinates ; B1/F960
-          .byte [14, 7]
-
-        _TopPirateReinforcementsGroup ; B1/F962
-          UNIT LifisCrewPirate, Enemy, [22, 7], [21, 7], Bucks, [HandAxe], 2, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 6], [21, 6], Bucks, [IronAxe], 2, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 8], [21, 8], Bucks, [SteelAxe, Vulnerary], 10, false, [$02, $09, $00, $01]
-        UNIT
-
-        _MiddlePirateReinforcementsCameraCoordinates ; B1/F9A0
-          .byte [14, 14]
-
-        _MiddlePirateReinforcementsGroup ; B1/F9A2
-          UNIT LifisCrewPirate, Enemy, [22, 16], [21, 16], Bucks, [IronAxe], 1, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 15], [21, 15], Bucks, [IronAxe, Vulnerary], 1, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 14], [21, 14], Bucks, [HandAxe], 3, false, [$00, $00, $00, $00]
-        UNIT
-
-        _BottomPirateReinforcementsCameraCoordinates ; B1/F9E0
-          .byte [14, 25]
-
-        _BottomPirateReinforcementsGroup ; B1/F9E2
-          UNIT LifisCrewPirate, Enemy, [22, 28], [21, 28], Bucks, [IronAxe], 1, false, [$02, $09, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 29], [21, 29], Bucks, [IronAxe], 3, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [22, 30], [21, 30], Bucks, [HandAxe, Vulnerary], 1, false, [$02, $09, $00, $00]
-        UNIT
-
-        _HunterPirateCameraCoordinates ; B1/FA20
-          .byte [16, 24]
-
-        _HunterPirateGroup ; B1/FA22
-          UNIT LifisCrewHunter, Enemy, [15, 16], [18, 22], Bucks, [IronBow], 1, false, [$00, $01, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [14, 16], [17, 22], Bucks, [IronAxe], 2, false, [$00, $03, $00, $00]
-        UNIT
-
-        _PirateGroup1CameraCoordinates ; B1/FA4C
-          .byte [16, 23]
-
-        _PirateGroup1 ; B1/FA4E
-          UNIT LifisCrewPirate, Enemy, [13, 15], [17, 20], Bucks, [HandAxe, Vulnerary], 3, false, [$00, $03, $00, $00]
-        UNIT
-
-        _PirateGroup2CameraCoordinates ; B1/FA64
-          .byte [11, 18]
-
-        _PirateGroup2 ; B1/FA66
-          UNIT LifisCrewPirate, Enemy, [15, 26], [13, 22], Bucks, [IronAxe], 1, false, [$00, $03, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [14, 25], [12, 21], Bucks, [IronAxe, Vulnerary], 2, false, [$00, $03, $00, $00]
-        UNIT
-
-        _PirateGroup3CameraCoordinates ; B1/FA90
-          .byte [14, 7]
-
-        _PirateGroup3 ; B1/FA92
-          UNIT LifisCrewPirate, Enemy, [19, 5], [19, 5], Bucks, [IronAxe], 1, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [18, 3], [18, 3], Bucks, [IronAxe, Vulnerary], 3, false, [$02, $09, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [18, 4], [18, 4], Bucks, [IronAxe], 1, false, [$00, $00, $00, $00]
-          UNIT LifisCrewPirate, Enemy, [19, 4], [19, 4], Bucks, [IronAxe], 1, false, [$00, $00, $00, $00]
-        UNIT
-
-        _UnusedCameraCoordinates1 ; B1/FAE4
-          .byte [8, 7]
-
-        _RonanGroup ; B1/FAE6
-          UNIT Ronan, Player, [9, 10], [9, 10], Leif, [IronBow], 1, false, [$00, $00, $00, $00]
-        UNIT
-
-        _BishopCameraCoordinates ; B1/FAFC
-          .byte [8, 7]
-
-        _BishopGroup ; B1/FAFE
-          UNIT FriegeBishop2, Enemy, [9, 3], [9, 3], Bucks, [], 1, false, [$00, $00, $00, $00]
-        UNIT
-
-        _StartingPositions ; B1/FB14
-          .byte [7, 25]
-          .byte [7, 24]
-          .byte [8, 25]
-          .byte [6, 24]
-          .byte [6, 26]
+        _UnusedCoordinates5 ; B1/F5A4
           .byte [8, 26]
-          .byte [8, 24]
-          .byte [6, 25]
+
+        _Brigand1ReinforcementsGroup2 ; B1/F5A6
+        UNIT
+
+        _StartingPositions ; B1/F5BC
+          .byte [11, 2]
+          .byte [12, 2]
+          .byte [10, 2]
         .char -1
 
-        _Vendor ; B1/FB25
-          SHOP [3, 6], [Vulnerary]
+        _Chest1 VANILLA_CHEST Armorslayer, [11, 1] ; B1/F5D3
+        _Chest2 VANILLA_CHEST Meteor, [13, 1] ; B1/F5D3
+
+        _Vendor SHOP [5, 15], [Vulnerary, DoorKey] ; B1/F65B
 
     .endsection Chapter02DataSection
 
     .section Chapter02WorldMapEventsSection
 
-      eventChapter02WorldMapEvents ; E7/E225
+      eventChapter02WorldMapEvents ; E7/E336
 
-        SCROLL_CAMERA_COORDS [20, 16], 4
+        SCROLL_CAMERA_COORDS [20, 14], 4
         SET_CURSOR_POSITION
         YIELD
 
@@ -549,9 +586,13 @@ GUARD_FE5_CHAPTER02 :?= false
         FADE_IN 1
         YIELD
 
+        SCROLL_CAMERA_COORDS [20, 12], 1
+        SET_CURSOR_POSITION
+        YIELD
+
         macroWMSetCyclePalette 0, aBGPaletteBuffer.aPalette6
 
-        macroWMDrawSpecialMarker [144, 112], WMMarkerTable.Circle, 0
+        macroWMDrawSpecialMarker [96, 80], WMMarkerTable.Crown, 0
 
         macroASMCWMDialogue dialogueChapter02WorldMap1
         HALT_UNTIL_WORD_SKIPPABLE wDialogueEngineStatus, $0000
@@ -561,24 +602,20 @@ GUARD_FE5_CHAPTER02 :?= false
         PAUSE_SKIPPABLE 1
         YIELD
 
-        macroWMDrawSpecialMarker [96, 16], WMMarkerTable.Crown, 0
-
-        macroASMCWMDialogue dialogueChapter02WorldMap2
-        HALT_UNTIL_WORD_SKIPPABLE wDialogueEngineStatus, $0000
-
-        macroWMClearSpecialMarker 0
-
-        PAUSE_SKIPPABLE 1
+        PAUSE_SKIPPABLE 2
         YIELD
 
-        macroWMDrawSpecialMarker [151, 87], WMMarkerTable.Circle, 0
+        macroWMDrawSpecialMarker [136, 112], WMMarkerTable.Circle, 0
 
-        macroASMCWMDialogue dialogueChapter02WorldMap3
+        macroASMCWMDialogue dialogueChapter02WorldMap2
         HALT_UNTIL_WORD_SKIPPABLE wDialogueEngineStatus, $0000
 
         macroWMClearCyclePalette aBGPaletteBuffer.aPalette6
 
         macroWMClearSpecialMarker 0
+
+        PAUSE_SKIPPABLE 1
+        YIELD
 
         PAUSE_SKIPPABLE 1
         YIELD
@@ -592,4 +629,5 @@ GUARD_FE5_CHAPTER02 :?= false
 
     .endsection Chapter02WorldMapEventsSection
 
-.endif ; GUARD_FE5_CHAPTER02
+
+.endif ; GUARD_FE5_CHAPTER03

@@ -3,17 +3,17 @@
 	.section UnitNamePointersSection
 
 		.word	<>menutextUnitSupplyName
-		.word	<>menutextUnitLeifName
-		.word	<>menutextUnitFinnName
-		.word	<>menutextUnitOsianName
+		.word	<>menutextUnitRepLeifName
+		.word	<>menutextUnitRepFinnName
+		.word	<>menutextUnitRepOsianName
 		.word	<>menutextUnitRepHalvanName
-		.word	<>menutextUnitEyvelName
-		.word	<>menutextUnitDagdarName
-		.word	<>menutextUnitRalphName
+		.word	<>menutextUnitRepEyvelName
+		.word	<>menutextUnitRepDagdarName
+		.word	<>menutextUnitRepRalphName
 		.word	<>menutextUnitRepMartyName
-		.word	<>menutextUnitRonanName
+		.word	<>menutextUnitRepRonanName
 		.word	<>menutextUnitMirandaName
-		.word	<>menutextUnitSafyName
+		.word	<>menutextUnitRepSafyName
 		.word	<>menutextUnitLaraName
 		.word	<>menutextUnitBrightonName
 		.word	<>menutextUnitFergusName
@@ -39,7 +39,7 @@
 		.word	<>menutextUnitDeanName
 		.word	<>menutextUnitShannamName
 		.word	<>menutextUnitTrudeName
-		.word	<>menutextUnitTanyaName
+		.word	<>menutextUnitRepTanyaName
 		.word	<>menutextUnitLinoanName
 		.word	<>menutextUnitMishaName
 		.word	<>menutextUnitSalemName
@@ -225,7 +225,7 @@
 	
 		.word	<>menutextUnitMunsterName
 	
-		.word	<>menutextUnitBandoleName
+		.word	<>menutextUnitRepBandoleName
 		.word	<>menutextUnitLoptrianName
 	
 		.word	<>menutextUnitTolmanName
@@ -266,7 +266,7 @@
 	
 		.word	<>menutextUnitEichnerName
 	
-		.word	<>menutextUnitSeilName
+		.word	<>menutextUnitRepSeilName
 	
 		.word	<>menutextUnitArmoredSwordName	; Unused
 	
@@ -994,12 +994,45 @@
 			.text "Colho \n"
 		
 		menutextUnitRepMartyName
-			.text "Martin\n"
+			.text "Johnson \n"
 
 		menutextUnitRepHalvanName
 			.text "Holly \n"
 
 		menutextUnitRepWeissmannName
 			.text "Bertoli \n"
+
+		menutextUnitRepLeifName
+			.text "Quinn \n"
+
+		menutextUnitRepEyvelName
+			.text "(Marissa\n"
+
+		menutextUnitRepOsianName
+			.text "Vince \n"
+
+		menutextUnitRepFinnName
+			.text "Garran\n"
+
+		menutextUnitRepDagdarName
+			.text "Cea \n"
+
+		menutextUnitRepRalphName
+			.text "Seguestus \n"
+
+		menutextUnitRepSafyName
+			.text "Allora\n"
+
+		menutextUnitRepRonanName
+			.text "Val \n"
+
+		menutextUnitRepSeilName
+			.text "Jory\n"
+
+		menutextUnitRepBandoleName
+			.text "Turson\n"
+
+		menutextUnitRepTanyaName
+			.text "I[mani\n"
 
 	.endsection UnitNameTextSection

@@ -1,9 +1,9 @@
 dialogueChapter01Title
-.text "Chapter 1: Bandit Raid"
+.text "Chapter 1: Trouble on the Road"
 .byte $01
 
 dialogueChapter02Title
-.text "Chapter 2: The Coastal Village"
+.text "Chapter 2: Ravenbrook Defensive"
 .byte $01
 
 dialogueChapter02xTitle
@@ -11,7 +11,7 @@ dialogueChapter02xTitle
 .byte $01
 
 dialogueChapter03Title
-.text "Chapter 3: Kerberos' Gate"
+.text "Chapter 2: Bandit Raid"
 .byte $01
 
 dialogueChapter04Title

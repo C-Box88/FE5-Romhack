@@ -20,7 +20,7 @@ MoveXY = $1000
 PauseDialogue = $1D00
 
 
-dialogueChapter01Opening1
+dialogueChapter03Opening1
 	.byte Left_Slot
 	.word LoadPortrait
 	.word finn_portrait
@@ -84,7 +84,7 @@ dialogueChapter01Opening1
 
 	.byte EndText
 	
-dialogueChapter01Opening2
+dialogueChapter03Opening2
 	.byte Right_Slot
 
 
@@ -142,7 +142,7 @@ dialogueChapter01Opening2
 	
 	.byte EndText
 	
-dialogueChapter01Opening3
+dialogueChapter03Opening3
 
 	.byte $09	
 
@@ -248,7 +248,7 @@ dialogueChapter01Opening3
 	
 	.byte EndText
 
-dialogueChapter01Opening4
+dialogueChapter03Opening4
 
 	.byte Left_Slot
     .word LoadPortrait
@@ -299,7 +299,7 @@ dialogueChapter01Opening4
 	
 	.byte EndText
 	
-dialogueChapter01DagdarArrive
+dialogueChapter03DagdarArrive
 
 	.byte Right_Slot
 	.word LoadPortrait
@@ -326,7 +326,7 @@ dialogueChapter01DagdarArrive
 	
 	.byte EndText
 
-dialogueChapter01MartyArrive
+dialogueChapter03MartyArrive
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -361,7 +361,7 @@ dialogueChapter01MartyArrive
 	
 	.byte EndText
 	
-dialogueChapter01OsianHouseOsian
+dialogueChapter03OsianHouseOsian
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -443,7 +443,7 @@ dialogueChapter01OsianHouseOsian
 	
 	.byte EndText
 	
-dialogueChapter01OsianHouseOther
+dialogueChapter03OsianHouseOther
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -458,7 +458,7 @@ dialogueChapter01OsianHouseOther
 	
 	.byte EndText
 	
-dialogueChapter01LifeRingHouse
+dialogueChapter03LifeRingHouse
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -492,7 +492,7 @@ dialogueChapter01LifeRingHouse
 	
 	.byte EndText
 	
-dialogueChapter01VulneraryHouse
+dialogueChapter03VulneraryHouse
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -523,7 +523,7 @@ dialogueChapter01VulneraryHouse
 	
 	.byte EndText
 	
-dialogueChapter01IronSwordHouse
+dialogueChapter03IronSwordHouse
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -560,7 +560,7 @@ dialogueChapter01IronSwordHouse
 	
 	.byte EndText
 	
-dialogueChapter01HalvanHouseHalvan
+dialogueChapter03HalvanHouseHalvan
 	
 	.byte Right_Slot
     .word LoadPortrait 
@@ -604,7 +604,7 @@ dialogueChapter01HalvanHouseHalvan
 	
 	.byte EndText
 	
-dialogueChapter01HalvanHouseOther
+dialogueChapter03HalvanHouseOther
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -619,7 +619,7 @@ dialogueChapter01HalvanHouseOther
 	
 	.byte EndText
 	
-dialogueChapter01Ending
+dialogueChapter03Ending
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -698,7 +698,7 @@ dialogueChapter01Ending
 	
 	.byte EndText
 	
-dialogueChapter01EndingNoEyvel
+dialogueChapter03EndingNoEyvel
 
 	.byte Right_Slot
     .word LoadPortrait
@@ -766,7 +766,7 @@ dialogueChapter01EndingNoEyvel
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap1
+dialogueChapter03WorldMap1
 
 	.text "Thracia, the ideal utopia."
 	.byte WaitForA
@@ -785,7 +785,7 @@ dialogueChapter01WorldMap1
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap2
+dialogueChapter03WorldMap2
 
 	.text "A country where children were as free as the"
 	.byte NewLine
@@ -827,7 +827,7 @@ dialogueChapter01WorldMap2
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap3
+dialogueChapter03WorldMap3
 
 	.text "of Ulster"
 	.byte WaitForA
@@ -835,7 +835,7 @@ dialogueChapter01WorldMap3
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap4
+dialogueChapter03WorldMap4
 
 	.text "and Tahra, posing as common vagrants."
 	.byte WaitForA
@@ -843,7 +843,7 @@ dialogueChapter01WorldMap4
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap5
+dialogueChapter03WorldMap5
 
 	.text "Eventually, they drifted into Fiana,"
 	.byte NewLine
@@ -895,14 +895,14 @@ dialogueChapter01WorldMap5
 	
 	.byte EndText
 	
-dialogueChapter01WorldMap6
+dialogueChapter03WorldMap6
 
 	.text "Now, in year 776 of the Grannvale calendar..."
 	.byte WaitForA
 	
 	.byte EndText
 	
-dialogueChapter01EyvelDagdarTalk
+dialogueChapter03EyvelDagdarTalk
 	
 	.byte Right_Slot
     .word LoadPortrait
@@ -954,7 +954,7 @@ dialogueChapter01EyvelDagdarTalk
 	
 	.byte EndText
 	
-dialogueChapter01OsianTanyaTalk
+dialogueChapter03OsianTanyaTalk
 
 	.byte Right_Slot
     .word LoadPortrait

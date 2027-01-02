@@ -231,7 +231,7 @@ def scan():
     start = None
     targets = endings.jump_targets(lines)
     for i, line in enumerate(lines):
-        m = re.match(r"\s*(_\w+|ExtraGroup\w+|PlaceEvent\w+)\s*(;.*)?$", line)
+        m = re.match(r"\s*(_\w+|ExtraGroup\w+|PlaceEvent\w+|eventChapter\w+WorldMapEvents)\s*(;.*)?$", line)
         if m and not (start and m[1] in targets):
             start, label = i + 1, m[1]
         elif start and re.match(r"\s*(END\d\b|UNIT\s*(;.*)?$)", line):

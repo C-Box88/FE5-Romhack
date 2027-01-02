@@ -246,8 +246,8 @@
 	aPortraitPaletteF2 .binary "sprites/PortraitPaletteF2.bin"
 	aPortraitPaletteF3 .binary "sprites/PortraitPaletteF3.bin"
 
-	g4bppcPortraitEADE80 .binary "sprites/PortraitEADE80.4bpp.comp"
-	g4bppcPortraitEAE3B9 .binary "sprites/PortraitEAE3B9.4bpp.comp"
+	.fill 1337  ; g4bppcPortraitEADE80 moved
+	.fill 1278  ; g4bppcPortraitEAE3B9 moved
 	g4bppcPortraitEAE8B7 .binary "sprites/PortraitEAE8B7.4bpp.comp"
 	g4bppcPortraitEAEE23 .binary "sprites/PortraitEAEE23.4bpp.comp"
 	g4bppcPortraitEAF322 .binary "sprites/PortraitEAF322.4bpp.comp"
@@ -279,11 +279,11 @@
 	g4bppcPortraitEBAB36 .binary "sprites/PortraitEBAB36.4bpp.comp"
 	g4bppcPortraitEBB048 .binary "sprites/PortraitEBB048.4bpp.comp"
 	g4bppcPortraitEBB605 .binary "sprites/PortraitEBB605.4bpp.comp"
-	g4bppcPortraitEBBADC .binary "sprites/PortraitEBBADC.4bpp.comp"
-	g4bppcPortraitEBBFB5 .binary "sprites/PortraitEBBFB5.4bpp.comp"
+	.fill 1241  ; g4bppcPortraitEBBADC moved
+	.fill 1305  ; g4bppcPortraitEBBFB5 moved
 	.fill 1294  ; g4bppcPortraitEBC4CE moved
 	g4bppcPortraitEBC9DC .binary "sprites/PortraitEBC9DC.4bpp.comp"
-	g4bppcPortraitEBCF30 .binary "sprites/PortraitEBCF30.4bpp.comp"
+	.fill 1186  ; g4bppcPortraitEBCF30 moved
 	g4bppcPortraitEBD3D2 .binary "sprites/PortraitEBD3D2.4bpp.comp"
 	.fill 1183  ; g4bppcPortraitEBD981 moved
 	g4bppcPortraitEBDE20 .binary "sprites/PortraitEBDE20.4bpp.comp"
@@ -313,14 +313,14 @@
 	g4bppcPortraitEC9117 .binary "sprites/PortraitEC9117.4bpp.comp"
 	g4bppcPortraitEC95D7 .binary "sprites/PortraitEC95D7.4bpp.comp"
 	g4bppcPortraitEC9AB8 .binary "sprites/PortraitEC9AB8.4bpp.comp"
-	g4bppcPortraitEC9F78 .binary "sprites/PortraitEC9F78.4bpp.comp"
+	.fill 1398  ; g4bppcPortraitEC9F78 moved
 	g4bppcPortraitECA4EE .binary "sprites/PortraitECA4EE.4bpp.comp"
 	g4bppcPortraitECAA94 .binary "sprites/PortraitECAA94.4bpp.comp"
 	g4bppcPortraitECAFB9 .binary "sprites/PortraitECAFB9.4bpp.comp"
 	g4bppcPortraitECB499 .binary "sprites/PortraitECB499.4bpp.comp"
 	g4bppcPortraitECB9C0 .binary "sprites/PortraitECB9C0.4bpp.comp"
 	g4bppcPortraitECBE8D .binary "sprites/PortraitECBE8D.4bpp.comp"
-	g4bppcPortraitECC30D .binary "sprites/PortraitECC30D.4bpp.comp"
+	.fill 1288  ; g4bppcPortraitECC30D moved
 	g4bppcPortraitECC815 .binary "sprites/PortraitECC815.4bpp.comp"
 	g4bppcPortraitECCCDA .binary "sprites/PortraitECCCDA.4bpp.comp"
 	g4bppcPortraitECD24C .binary "sprites/PortraitECD24C.4bpp.comp"
@@ -389,7 +389,7 @@
 
 	g4bppcPortraitEE8071 .binary "sprites/PortraitEE8071.4bpp.comp"
 	g4bppcPortraitEE84E4 .binary "sprites/PortraitEE84E4.4bpp.comp"
-	g4bppcPortraitEE89F5 .binary "sprites/PortraitEE89F5.4bpp.comp"
+	.fill 1247  ; g4bppcPortraitEE89F5 moved
 	g4bppcPortraitEE8ED4 .binary "sprites/PortraitEE8ED4.4bpp.comp"
 	g4bppcPortraitEE9378 .binary "sprites/PortraitEE9378.4bpp.comp"
 	g4bppcPortraitEE9840 .binary "sprites/PortraitEE9840.4bpp.comp"
@@ -464,4 +464,12 @@
 	g4bppcPortraitEBC4CE .binary "sprites/PortraitEBC4CE.4bpp.comp"
 	g4bppcPortraitEBD981 .binary "sprites/PortraitEBD981.4bpp.comp"
 	g4bppcPortraitEDE988 .binary "sprites/PortraitEDE988.4bpp.comp"
+	g4bppcPortraitEADE80 .binary "sprites/PortraitEADE80.4bpp.comp"
+	g4bppcPortraitEBBFB5 .binary "sprites/PortraitEBBFB5.4bpp.comp"
+	g4bppcPortraitEAE3B9 .binary "sprites/PortraitEAE3B9.4bpp.comp"
+	g4bppcPortraitEBCF30 .binary "sprites/PortraitEBCF30.4bpp.comp"
+	g4bppcPortraitEC9F78 .binary "sprites/PortraitEC9F78.4bpp.comp"
+	g4bppcPortraitEBBADC .binary "sprites/PortraitEBBADC.4bpp.comp"
+	g4bppcPortraitEE89F5 .binary "sprites/PortraitEE89F5.4bpp.comp"
+	g4bppcPortraitECC30D .binary "sprites/PortraitECC30D.4bpp.comp"
 .here  ; moved art
